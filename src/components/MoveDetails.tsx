@@ -1,0 +1,47 @@
+import type { MoveAnalysis } from '../analysis/types'
+import { formatScore } from '../analysis/winProbability'
+import type { PositionEval } from '../engine/types'
+import { ClassificationBadge } from './ClassificationBadge'
+import { CLASSIFICATION_INFO } from './classificationInfo'
+
+/**
+ * Explains the move that was just played: its label, the eval, and (for
+ * anything less than Best) what the engine wanted instead.
+ */
+export function MoveDetails({ move, evalAfter }: { move: MoveAnalysis | null; evalAfter: PositionEval | null }) {
+  if (!move) return <p className="text-sm text-muted">Starting position. Use ← → to step through the game.</p>
+
+  const info = CLASSIFICATION_INFO[move.classification]
+  const isBestish = move.classification === 'best' || move.classification === 'brilliant'
+  const moveLabel = `${Math.ceil(move.ply / 2)}${move.color === 'white' ? '.' : '...'} ${move.san}`
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <ClassificationBadge value={move.classification} size="md" />
+        <span className="font-semibold">
+          {moveLabel} <span style={{ color: info.color }}>is {verdict(info.label)}</span>
+        </span>
+        {evalAfter && <span className="ml-auto font-mono text-sm text-muted">{formatScore(evalAfter.score)}</span>}
+      </div>
+      {!isBestish && move.bestMoveSan && (
+        <div className="text-sm">
+          <p>
+            <span className="text-muted">Best was </span>
+            <span className="font-semibold text-best">{move.bestMoveSan}</span>
+            <span className="text-muted"> · you lost {move.winDrop.toFixed(1)}% win chance</span>
+          </p>
+          <p className="mt-1 font-mono text-xs text-muted">Top line: {move.bestLineSan.join(' ')}</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** "Best"/"Good" read as adjectives; the three error types are nouns ("a mistake"). */
+function verdict(label: string): string {
+  const lower = label.toLowerCase()
+  if (lower === 'inaccuracy') return 'an inaccuracy'
+  if (lower === 'mistake' || lower === 'blunder') return `a ${lower}`
+  return lower
+}

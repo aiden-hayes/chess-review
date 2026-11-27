@@ -1,0 +1,34 @@
+@import 'tailwindcss';
+
+/* App-wide theme tokens. Tailwind v4 reads these from @theme and generates
+   utilities like bg-surface, text-muted, etc. */
+@theme {
+  --color-bg: #121316;
+  --color-surface: #1b1d22;
+  --color-surface-2: #24272e;
+  --color-border: #2f333b;
+  --color-muted: #8b919c;
+  --color-accent: #81b64c;
+
+  /* Move-classification colors (used by badges, the move list and the graph). */
+  --color-brilliant: #26c2a3;
+  --color-best: #81b64c;
+  --color-excellent: #96bc4b;
+  --color-good: #8ca2ad;
+  --color-inaccuracy: #f7c631;
+  --color-mistake: #e58f2a;
+  --color-blunder: #ca3431;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: #e6e7ea;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
