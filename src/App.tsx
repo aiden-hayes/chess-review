@@ -48,23 +48,30 @@ export default function App() {
   }
 
   return (
-    <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-6 px-4 py-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
+    <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-4 px-3 py-4 sm:gap-6 sm:px-4 sm:py-6">
+      <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         <button onClick={() => setSelected(null)} className="text-xl font-bold tracking-tight">
           ♞ Chess Review
         </button>
-        <form onSubmit={submit} className="flex gap-2">
+        {/* On phones the search form takes the full width, and is hidden while
+            reviewing a game so the board gets the screen. */}
+        <form onSubmit={submit} className={`flex w-full gap-2 sm:w-auto ${selected ? 'max-sm:hidden' : ''}`}>
           <input
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             placeholder="chess.com username"
             aria-label="chess.com username"
-            className="w-56 rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            // 16px text on phones: iOS Safari zooms the page when focusing smaller inputs.
+            className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-base outline-none focus:border-accent sm:w-56 sm:flex-none sm:text-sm"
           />
           <button
             type="submit"
             disabled={state.status === 'loading'}
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-black disabled:opacity-60"
+            className="shrink-0 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-black disabled:opacity-60"
           >
             {state.status === 'loading' ? 'Loading…' : 'Load games'}
           </button>
@@ -103,6 +110,18 @@ export default function App() {
           </>
         )}
       </main>
+
+      <footer className="pb-2 text-center text-xs leading-relaxed text-muted">
+        Analysis by{' '}
+        <a className="underline" href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noreferrer">
+          Stockfish
+        </a>{' '}
+        (
+        <a className="underline" href="/engine/COPYING.txt" target="_blank" rel="noreferrer">
+          GPL-3.0
+        </a>
+        ), running on your device. Not affiliated with chess.com.
+      </footer>
     </div>
   )
 }

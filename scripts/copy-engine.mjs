@@ -17,4 +17,6 @@ mkdirSync(dest, { recursive: true })
 for (const file of ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']) {
   copyFileSync(join(src, file), join(dest, file))
 }
+// Stockfish is GPL-3.0: when we serve the engine publicly we also serve its license.
+copyFileSync(join(root, 'node_modules/stockfish/Copying.txt'), join(dest, 'COPYING.txt'))
 console.log('Copied Stockfish engine to public/engine/')

@@ -26,7 +26,7 @@ export function GameList({ games, analyzedIds, onSelect }: Props) {
           <li key={g.id}>
             <button
               onClick={() => onSelect(g)}
-              className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-4 px-4 py-3 text-left transition hover:bg-surface-2 sm:grid-cols-[auto_1fr_auto_auto_auto]"
+              className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-3 px-3 py-3 text-left transition hover:bg-surface-2 active:bg-surface-2 sm:gap-4 sm:px-4 sm:grid-cols-[auto_1fr_auto_auto_auto]"
             >
               {/* Small square showing which color the user played */}
               <span
@@ -40,6 +40,10 @@ export function GameList({ games, analyzedIds, onSelect }: Props) {
                 </span>
                 <span className="block truncate text-xs text-muted">
                   You {me.rating} · {g.opening ?? 'Unknown opening'}
+                </span>
+                {/* Phones: time control and date move here (their columns are hidden). */}
+                <span className="block truncate text-xs text-muted sm:hidden">
+                  {g.timeControl} <span className="capitalize">{g.timeClass}</span> · {dateFmt.format(g.endTime)}
                 </span>
               </span>
 

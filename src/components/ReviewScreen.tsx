@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import { DEFAULT_DEPTH, DEPTH_OPTIONS } from '../analysis/config'
 import { buildReview } from '../analysis/review'
@@ -13,6 +13,7 @@ import { EvalBar } from './EvalBar'
 import { EvalGraph } from './EvalGraph'
 import { MoveDetails } from './MoveDetails'
 import { MoveList } from './MoveList'
+import { MoveStrip } from './MoveStrip'
 import { ReviewSummary } from './ReviewSummary'
 
 const DEPTH_KEY = 'chess-review:depth'
@@ -88,70 +89,97 @@ export function ReviewScreen({ game, onBack }: Props) {
   const top = game.userColor === 'white' ? game.black : game.white
   const bottom = game[game.userColor]
 
+  const badge = (m: { ply: number }) => {
+    const c = review?.moves[m.ply - 1].classification
+    // Only badge the interesting ones so the list stays readable.
+    return c && c !== 'best' && c !== 'excellent' && c !== 'good' ? <ClassificationBadge value={c} /> : null
+  }
+
+  // Swipe left/right on the board to step through moves (phones).
+  const touchStart = useRef<{ x: number; y: number } | null>(null)
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+  }
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const start = touchStart.current
+    touchStart.current = null
+    if (!start) return
+    const dx = e.changedTouches[0].clientX - start.x
+    const dy = e.changedTouches[0].clientY - start.y
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) setPly(dx < 0 ? ply + 1 : ply - 1)
+  }
+
+  // Layout: on desktop (lg+) a two-column grid, board left and panel right.
+  // On phones both columns use `display: contents`, so their children become
+  // one flat flex column, and `order-*` stacks them in a phone-friendly order:
+  // board → this move's feedback → analysis status → graph → summary → info.
   return (
-    <div className="flex flex-col gap-4">
-      <button onClick={onBack} className="self-start text-sm text-muted hover:text-white">
+    <div className="flex flex-col gap-3 lg:gap-4">
+      <button onClick={onBack} className="self-start py-1 text-sm text-muted hover:text-white">
         ← Back to games
       </button>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,600px)_1fr]">
+      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,600px)_1fr] lg:gap-6">
         {/* ── Board column ── */}
-        <div className="flex flex-col gap-2">
-          <PlayerRow name={top.username} rating={top.rating} />
-          <div className="flex gap-2">
-            <EvalBar score={currentEval?.score ?? null} orientation={game.userColor} />
-            <div className="relative min-w-0 flex-1">
-              <Chessboard
-                options={{
-                  id: 'review-board',
-                  position: parsed.positions[ply],
-                  boardOrientation: game.userColor, // auto-flip to the user's side
-                  allowDragging: false,
-                  allowDrawingArrows: false,
-                  arrows,
-                  squareStyles,
-                  darkSquareStyle: { backgroundColor: '#739552' },
-                  lightSquareStyle: { backgroundColor: '#ebecd0' },
-                  animationDurationInMs: 150,
-                }}
-              />
+        <div className="max-lg:contents lg:flex lg:flex-col lg:gap-2">
+          <div className="order-1 flex flex-col gap-2">
+            <PlayerRow name={top.username} rating={top.rating} />
+            <div className="flex gap-2" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+              <EvalBar score={currentEval?.score ?? null} orientation={game.userColor} />
+              <div className="relative min-w-0 flex-1">
+                <Chessboard
+                  options={{
+                    id: 'review-board',
+                    position: parsed.positions[ply],
+                    boardOrientation: game.userColor, // auto-flip to the user's side
+                    allowDragging: false,
+                    allowDrawingArrows: false,
+                    arrows,
+                    squareStyles,
+                    darkSquareStyle: { backgroundColor: '#739552' },
+                    lightSquareStyle: { backgroundColor: '#ebecd0' },
+                    animationDurationInMs: 150,
+                  }}
+                />
+              </div>
             </div>
+            <PlayerRow name={bottom.username} rating={bottom.rating} />
+            <div className="pl-8 lg:hidden">
+              <MoveStrip moves={parsed.moves} ply={ply} onSelect={setPly} renderBadge={badge} />
+            </div>
+            <NavButtons ply={ply} last={parsed.moves.length} setPly={setPly} />
           </div>
-          <PlayerRow name={bottom.username} rating={bottom.rating} />
-          <NavButtons ply={ply} last={parsed.moves.length} setPly={setPly} />
-          {review && <EvalGraph review={review} ply={ply} onSelect={setPly} />}
+          {review && (
+            <div className="order-4">
+              <EvalGraph review={review} ply={ply} onSelect={setPly} />
+            </div>
+          )}
         </div>
 
         {/* ── Side panel ── */}
-        <aside className="flex min-w-0 flex-col gap-4">
-          <AnalysisStatus analysis={analysis} depth={depth} onDepthChange={setDepth} onReanalyze={reanalyze} />
+        <aside className="max-lg:contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+          <div className="order-3">
+            <AnalysisStatus analysis={analysis} depth={depth} onDepthChange={setDepth} onReanalyze={reanalyze} />
+          </div>
 
           {review && (
-            <Card>
+            <Card className="order-2 p-4">
               <MoveDetails move={moveReview} evalAfter={currentEval} />
             </Card>
           )}
 
-          <Card className="max-h-[420px] overflow-y-auto p-2">
-            <MoveList
-              moves={parsed.moves}
-              ply={ply}
-              onSelect={setPly}
-              renderBadge={(m) => {
-                const c = review?.moves[m.ply - 1].classification
-                // Only badge the interesting ones so the list stays readable.
-                return c && c !== 'best' && c !== 'excellent' && c !== 'good' ? <ClassificationBadge value={c} /> : null
-              }}
-            />
+          {/* Full move list on desktop; phones use the MoveStrip under the board. */}
+          <Card className="max-h-[420px] overflow-y-auto p-2 max-lg:hidden">
+            <MoveList moves={parsed.moves} ply={ply} onSelect={setPly} renderBadge={badge} />
           </Card>
 
           {review && (
-            <Card>
+            <Card className="order-5 p-4">
               <ReviewSummary review={review} game={game} />
             </Card>
           )}
 
-          <Card>
+          <Card className="order-6 p-4">
             <p className="text-sm text-muted">
               {game.timeControl} <span className="capitalize">{game.timeClass}</span> ·{' '}
               {game.opening ?? 'Unknown opening'}
@@ -166,7 +194,7 @@ export function ReviewScreen({ game, onBack }: Props) {
   )
 }
 
-function Card({ children, className = 'p-4' }: { children: React.ReactNode; className?: string }) {
+function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return <div className={`rounded-xl border border-border bg-surface ${className}`}>{children}</div>
 }
 
@@ -180,7 +208,7 @@ function PlayerRow({ name, rating }: { name: string; rating: number }) {
 }
 
 function NavButtons({ ply, last, setPly }: { ply: number; last: number; setPly: (p: number) => void }) {
-  const btn = 'flex-1 rounded-lg bg-surface-2 py-2 text-lg hover:bg-border disabled:opacity-40'
+  const btn = 'flex-1 rounded-lg bg-surface-2 py-2.5 text-lg hover:bg-border active:bg-border disabled:opacity-40'
   return (
     <div className="flex gap-2 pl-8">
       <button className={btn} onClick={() => setPly(0)} disabled={ply === 0} aria-label="Start">⏮</button>
