@@ -1,5 +1,5 @@
 import { Chess, type Square } from 'chess.js'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import { DEFAULT_DEPTH, DEPTH_OPTIONS } from '../analysis/config'
 import { analyzeMove, buildReview, uciLineToSan, type MoveInput } from '../analysis/review'
@@ -143,10 +143,37 @@ export function ReviewScreen({ game, onBack }: Props) {
     return true
   }
 
+  // Only the side to move can move. When someone grabs the other side's piece
+  // (e.g. their own piece right after they moved), explain instead of silently
+  // doing nothing.
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => setNotice(null), 3500)
+    return () => clearTimeout(t)
+  }, [notice])
+
+  const turnName = sideToMove === 'w' ? 'White' : 'Black'
+  const otherName = sideToMove === 'w' ? 'Black' : 'White'
+  function explainWrongTurn() {
+    setSelected(null)
+    setNotice(`It's ${turnName}'s turn here. Press ◀ to go back and try a different move for ${otherName}.`)
+  }
+
+  /** Drag-and-drop. Returning false makes the piece snap back. */
+  function onPieceDrop(pieceType: string, from: string, to: string | null): boolean {
+    if (pieceType[0] !== sideToMove) {
+      explainWrongTurn()
+      return false
+    }
+    return !!to && tryMove(from, to)
+  }
+
   /** Tap-to-move (phones): tap one of your pieces, then tap where it should go. */
   function onSquareClick(square: string, pieceType: string | null) {
     if (selected && selected !== square && tryMove(selected, square)) return
     const ownPiece = pieceType?.[0] === sideToMove
+    if (pieceType && !ownPiece && !selected) explainWrongTurn()
     setSelected(ownPiece && selected !== square ? square : null)
   }
 
@@ -232,7 +259,8 @@ export function ReviewScreen({ game, onBack }: Props) {
       : null
   const barScore = currentEval?.score ?? previousEval?.score ?? null
 
-  const top = game.userColor === 'white' ? game.black : game.white
+  const topColor = game.userColor === 'white' ? 'black' : 'white'
+  const top = game[topColor]
   const bottom = game[game.userColor]
   const shownPly = explore ? explore.branchPly : ply
 
@@ -259,7 +287,12 @@ export function ReviewScreen({ game, onBack }: Props) {
         {/* ── Board column ── */}
         <div className="max-lg:contents lg:flex lg:flex-col lg:gap-2">
           <div className="max-lg:order-1 flex flex-col gap-2">
-            <PlayerRow name={top.username} rating={top.rating} gameRating={review?.gameRating[top === game.white ? 'white' : 'black']} />
+            <PlayerRow
+              name={top.username}
+              rating={top.rating}
+              gameRating={review?.gameRating[topColor]}
+              toMove={sideToMove === topColor[0]}
+            />
             <div className="flex gap-2">
               <EvalBar score={barScore} orientation={game.userColor} />
               <div className={`relative min-w-0 flex-1 rounded-sm ${explore ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg' : ''}`}>
@@ -270,8 +303,8 @@ export function ReviewScreen({ game, onBack }: Props) {
                     boardOrientation: game.userColor, // auto-flip to the user's side
                     // Take over at any point: drag (or tap) a piece to explore your own moves.
                     allowDragging: true,
-                    canDragPiece: ({ piece }) => piece.pieceType[0] === sideToMove,
-                    onPieceDrop: ({ sourceSquare, targetSquare }) => !!targetSquare && tryMove(sourceSquare, targetSquare),
+                    // Any piece can be picked up; dropping the wrong side's piece explains whose turn it is.
+                    onPieceDrop: ({ piece, sourceSquare, targetSquare }) => onPieceDrop(piece.pieceType, sourceSquare, targetSquare),
                     onSquareClick: ({ square, piece }) => onSquareClick(square, piece?.pieceType ?? null),
                     allowDrawingArrows: false,
                     arrows,
@@ -281,9 +314,22 @@ export function ReviewScreen({ game, onBack }: Props) {
                     animationDurationInMs: 150,
                   }}
                 />
+                {notice && (
+                  <div
+                    role="status"
+                    className="pointer-events-none absolute inset-x-3 top-3 z-10 rounded-lg bg-zinc-900/95 px-3 py-2 text-center text-sm text-white shadow-lg"
+                  >
+                    {notice}
+                  </div>
+                )}
               </div>
             </div>
-            <PlayerRow name={bottom.username} rating={bottom.rating} gameRating={review?.gameRating[game.userColor]} />
+            <PlayerRow
+              name={bottom.username}
+              rating={bottom.rating}
+              gameRating={review?.gameRating[game.userColor]}
+              toMove={sideToMove === game.userColor[0]}
+            />
             <div className="pl-8 lg:hidden">
               <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} />
             </div>
@@ -317,7 +363,9 @@ export function ReviewScreen({ game, onBack }: Props) {
             review && (
               <Card className="max-lg:order-2 p-4">
                 <MoveDetails move={ply > 0 ? review.moves[ply - 1] : null} evalAfter={currentEval} />
-                <p className="mt-2 text-xs text-muted">Drag or tap a piece to try your own move.</p>
+                <p className="mt-2 text-xs text-muted">
+                  {turnName} to move. Drag or tap a {turnName.toLowerCase()} piece to try your own move.
+                </p>
               </Card>
             )
           )}
@@ -352,11 +400,27 @@ function Card({ children, className = '' }: { children: React.ReactNode; classNa
   return <div className={`rounded-xl border border-border bg-surface ${className}`}>{children}</div>
 }
 
-function PlayerRow({ name, rating, gameRating }: { name: string; rating: number; gameRating?: number | null }) {
+function PlayerRow({
+  name,
+  rating,
+  gameRating,
+  toMove,
+}: {
+  name: string
+  rating: number
+  gameRating?: number | null
+  /** True if it's this player's turn in the position on the board. */
+  toMove: boolean
+}) {
   return (
     <div className="flex items-center gap-2 pl-8 text-sm">
       <span className="font-semibold">{name}</span>
       <span className="text-muted">({rating})</span>
+      {toMove && (
+        <span className="flex items-center gap-1 text-xs text-accent">
+          <span className="size-2 rounded-full bg-accent" /> to move
+        </span>
+      )}
       {gameRating != null && (
         <span
           title="Estimated rating for how this player played this game"
