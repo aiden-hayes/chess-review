@@ -6,11 +6,13 @@
 // without re-running Stockfish.
 
 import { Chess } from 'chess.js'
-import type { ParsedGame } from '../chess/parseGame'
+import type { ParsedGame, PlyMove } from '../chess/parseGame'
+import type { PositionEval } from '../engine/types'
 import type { Color } from '../types'
 import type { RawAnalysis } from './analyzeGame'
 import { classifyMove, moveAccuracy } from './classify'
 import { ACCURACY_WEIGHTING } from './config'
+import { averageCpLoss, countMoves, cpFor, estimateRating } from './rating'
 import { isSacrifice } from './sacrifice'
 import { CLASSIFICATIONS, type Classification, type GameReview, type MoveAnalysis } from './types'
 import { whiteWinPct, winPctFor } from './winProbability'
@@ -19,42 +21,9 @@ import { whiteWinPct, winPctFor } from './winProbability'
 const BEST_LINE_LENGTH = 6
 
 export function buildReview(game: ParsedGame, raw: RawAnalysis): GameReview {
-  const moves: MoveAnalysis[] = game.moves.map((move, i) => {
-    const before = raw.evals[i] // position before this move
-    const after = raw.evals[i + 1] // position after it
+  const moves = game.moves.map((move, i) => analyzeMove(move, raw.evals[i], raw.evals[i + 1]))
 
-    // Everything from the mover's point of view: they want their win% to stay high.
-    const winPctBefore = winPctFor(move.color, before.score)
-    const winPctAfter = winPctFor(move.color, after.score)
-    const winDrop = Math.max(0, winPctBefore - winPctAfter)
-
-    const playedEngineMove = before.bestMove === move.uci
-    const classification = classifyMove({
-      winDrop,
-      playedEngineMove,
-      isSacrifice: isSacrifice(move.fenBefore, move.fenAfter, move.uci),
-      winPctBefore,
-      winPctAfter,
-    })
-
-    const bestLineSan = uciLineToSan(move.fenBefore, before.pv.slice(0, BEST_LINE_LENGTH))
-    return {
-      ply: move.ply,
-      color: move.color,
-      san: move.san,
-      uci: move.uci,
-      winPctBefore,
-      winPctAfter,
-      winDrop,
-      accuracy: moveAccuracy(winDrop),
-      classification,
-      playedEngineMove,
-      bestMoveUci: before.bestMove,
-      bestMoveSan: bestLineSan[0] ?? null,
-      bestLineSan,
-    }
-  })
-
+  const acpl = { white: averageCpLoss(moves, 'white'), black: averageCpLoss(moves, 'black') }
   return {
     depth: raw.depth,
     evals: raw.evals,
@@ -64,6 +33,52 @@ export function buildReview(game: ParsedGame, raw: RawAnalysis): GameReview {
       black: gameAccuracy({ evals: raw.evals, moves }, 'black'),
     },
     counts: { white: countClassifications(moves, 'white'), black: countClassifications(moves, 'black') },
+    acpl,
+    gameRating: {
+      white: estimateRating(acpl.white, countMoves(moves, 'white')),
+      black: estimateRating(acpl.black, countMoves(moves, 'black')),
+    },
+  }
+}
+
+/** The bits of a move that analysis needs (a PlyMove has them, so does an explored move). */
+export type MoveInput = Pick<PlyMove, 'ply' | 'color' | 'san' | 'uci' | 'fenBefore' | 'fenAfter'>
+
+/**
+ * Analyze one move from the evaluations of the positions before and after it.
+ * Used for every game move, and for moves you try yourself in explore mode.
+ */
+export function analyzeMove(move: MoveInput, before: PositionEval, after: PositionEval): MoveAnalysis {
+  // Everything from the mover's point of view: they want their win% to stay high.
+  const winPctBefore = winPctFor(move.color, before.score)
+  const winPctAfter = winPctFor(move.color, after.score)
+  const winDrop = Math.max(0, winPctBefore - winPctAfter)
+
+  const playedEngineMove = before.bestMove === move.uci
+  const classification = classifyMove({
+    winDrop,
+    playedEngineMove,
+    isSacrifice: isSacrifice(move.fenBefore, move.fenAfter, move.uci),
+    winPctBefore,
+    winPctAfter,
+  })
+
+  const bestLineSan = uciLineToSan(move.fenBefore, before.pv.slice(0, BEST_LINE_LENGTH))
+  return {
+    ply: move.ply,
+    color: move.color,
+    san: move.san,
+    uci: move.uci,
+    winPctBefore,
+    winPctAfter,
+    winDrop,
+    cpLoss: Math.max(0, cpFor(move.color, before.score) - cpFor(move.color, after.score)),
+    accuracy: moveAccuracy(winDrop),
+    classification,
+    playedEngineMove,
+    bestMoveUci: before.bestMove,
+    bestMoveSan: bestLineSan[0] ?? null,
+    bestLineSan,
   }
 }
 

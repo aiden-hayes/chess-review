@@ -80,3 +80,25 @@ export const ACCURACY_WEIGHTING = {
   /** Lowest per-move accuracy used in the harmonic mean. */
   harmonicFloor: 10,
 } as const
+
+/**
+ * Game rating estimate (see rating.ts): rating = a · e^(−b · ACPL),
+ * clamped to [min, max] and rounded. Games where a side made fewer than
+ * `minMoves` moves get no rating (too little evidence).
+ *
+ * Calibration: the often-quoted fit 3100·e^(−0.01·ACPL) comes from stronger,
+ * mostly slower games and overrated chess.com players at ~700 by ~700 points.
+ * These constants keep ACPL 20 ≈ 2400 at the top and were solved so that,
+ * over 26 players from real 300–1000 rated chess.com games, the average
+ * estimate equals the average actual rating. Resulting curve:
+ *   ACPL 20 → 2400, 30 → 1900, 40 → 1500, 50 → 1175, 60 → 925, 80 → 575, 100 → 375
+ */
+export const GAME_RATING = {
+  a: 3848,
+  b: 0.0236,
+  cpCap: 1000,
+  min: 100,
+  max: 3200,
+  roundTo: 25,
+  minMoves: 8,
+} as const

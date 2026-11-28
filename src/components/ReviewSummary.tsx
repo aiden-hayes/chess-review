@@ -21,6 +21,16 @@ export function ReviewSummary({ review, game }: { review: GameReview; game: Game
       </span>
       <span className="rounded bg-zinc-700 py-1 text-center font-bold">{review.accuracy.black.toFixed(1)}</span>
 
+      {/* Estimated rating for how each side played this game (see analysis/rating.ts). */}
+      <span className="font-semibold" title="Estimated from average centipawn loss in this game">
+        Game Rating
+      </span>
+      <span className="text-center font-bold tabular-nums">{review.gameRating.white ?? '—'}</span>
+      <span className="text-center font-bold tabular-nums">{review.gameRating.black ?? '—'}</span>
+      <span className="col-span-3 -mt-1 mb-1 text-xs text-muted">
+        How strong the moves were, as a rating. One game is a small sample, so it varies a lot.
+      </span>
+
       {CLASSIFICATIONS.map((c) => (
         <div key={c} className="contents">
           <span className="flex items-center gap-2">

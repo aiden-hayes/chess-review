@@ -6,9 +6,10 @@ A free, self-hosted take on chess.com's Game Review. Enter a chess.com username,
 - Board that auto-flips to your color, with arrow-key and click navigation
 - Eval bar, eval graph (click to jump), and best-move arrows
 - Every move labeled Brilliant / Best / Excellent / Good / Inaccuracy / Mistake / Blunder
-- Accuracy for both players and a count of each move type
+- Accuracy for both players, a count of each move type, and an estimated **game rating** ("played like a 1200")
+- **Explore mode**: at any point, drag or tap a piece to try your own moves; Stockfish grades them live and keeps showing the best move
 - Analyses cached in IndexedDB, so each game is only analyzed once
-- Works on phones (swipe the board to step through moves) and installs as an app that works offline
+- Works on phones and installs as an app that works offline
 
 ## Running it
 
@@ -52,7 +53,20 @@ Everything runs in the browser, so this is a free **static site**. `render.yaml`
 | ↑ or Home | Start of game |
 | ↓ or End | End of game |
 
-On a phone, swipe left/right on the board.
+On a phone, use the ◀ ▶ buttons or tap a move in the strip under the board.
+
+## Explore mode
+
+At any point in the review, **drag a piece** (or on a phone, **tap a piece, then tap a square**) to play your own move. You're now in a variation:
+
+- The board gets a green outline and the panel shows your line.
+- Each move you try is graded (Best, Mistake, …) the same way as game moves.
+- A green arrow always shows the engine's best move in the current position, with the line it expects.
+- **◀ / ←** takes back your last explored move.
+- **▶ / →**, clicking any game move, or **Back to game** leaves the variation. ▶ continues with the game's next move after the point where you branched.
+- If the move you play is the one actually played in the game, it just steps forward.
+
+Explore mode uses its own Stockfish worker (`src/hooks/useLiveEvals.ts`), separate from the full-game analysis, so you can explore before the review finishes. Every position it evaluates is cached, so stepping back and forth through a variation is instant. Promotions always make a queen.
 
 ## How it works
 
@@ -153,6 +167,21 @@ For the game score, a plain average is too generous: once a game is decided, eve
 
 - a **volatility-weighted mean**, where each move is weighted by how much the evaluation was swinging around it (standard deviation of win% over a sliding window), so calm, decided stretches count less, and
 - a **harmonic mean**, which is dominated by the lowest values, so blunders hurt.
+
+### 5. Game rating ("played like")
+
+chess.com shows a rating for how each player played a game. Its formula isn't public, so this one is our own (`src/analysis/rating.ts`):
+
+1. **ACPL**, average centipawn loss: how much evaluation each move gave away compared with the engine's best, averaged over the game (evals capped at ±10 pawns, mate = ±10).
+2. **ACPL → rating** with an exponential curve, `rating = a · e^(−b · ACPL)`, clamped to 100–3200 and rounded to 25:
+
+| ACPL | 20 | 30 | 40 | 50 | 60 | 80 | 100 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Rating | 2400 | 1900 | 1500 | 1175 | 925 | 575 | 375 |
+
+**How the constants were chosen:** the curve often quoted online (`3100 · e^(−0.01 · ACPL)`) was tested on 26 players from real 300–1000 rated chess.com games, and it overrated them by about 700 points on average. The constants in `config.ts` keep ACPL 20 ≈ 2400 at the top and make the average estimate match the average real rating on that sample.
+
+**Caveat:** in that same test, a single game's ACPL barely predicted the player's actual rating; people play very differently from game to game. Read it as "you played like a ~X this game", not as a measurement of your strength. Players with fewer than 8 moves get no rating.
 
 ### Tuning
 

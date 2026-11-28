@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { parseInfoLine } from '../engine/engine'
 import { classifyMove, moveAccuracy } from './classify'
 import { materialOffered } from './sacrifice'
-import { uciLineToSan } from './review'
+import { analyzeMove, uciLineToSan } from './review'
+import { cpFor, estimateRating } from './rating'
 import { formatScore, whiteWinPct, winPctFor } from './winProbability'
 
 describe('win probability', () => {
@@ -114,5 +115,40 @@ describe('uciLineToSan', () => {
   it('converts an engine line to readable moves', () => {
     const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
     expect(uciLineToSan(start, ['e2e4', 'e7e5', 'g1f3'])).toEqual(['e4', 'e5', 'Nf3'])
+  })
+})
+
+describe('game rating', () => {
+  it('maps lower average centipawn loss to a higher rating', () => {
+    expect(estimateRating(20, 30)).toBe(2400)
+    expect(estimateRating(40, 30)!).toBeGreaterThan(estimateRating(60, 30)!)
+    expect(estimateRating(500, 30)).toBe(100) // clamped at the floor
+  })
+
+  it('gives no rating for very short games', () => {
+    expect(estimateRating(30, 5)).toBeNull()
+  })
+
+  it('caps evals and treats mate as ±1000 from the mover’s view', () => {
+    expect(cpFor('white', { type: 'cp', value: 5000 })).toBe(1000)
+    expect(cpFor('black', { type: 'cp', value: 250 })).toBe(-250)
+    expect(cpFor('black', { type: 'mate', movesToMate: 2, winner: 'black' })).toBe(1000)
+  })
+
+  it('analyzeMove grades a hanging-queen move as a blunder with its cp loss', () => {
+    const before = { score: { type: 'cp' as const, value: 30 }, bestMove: 'g1f3', pv: ['g1f3'], depth: 10 }
+    const after = { score: { type: 'cp' as const, value: -870 }, bestMove: null, pv: [], depth: 10 }
+    const m = analyzeMove(
+      {
+        ply: 1, color: 'white', san: 'Qh5', uci: 'd1h5',
+        fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        fenAfter: 'rnbqkbnr/pppppppp/8/7Q/8/8/PPPPPPPP/RNB1KBNR b KQkq - 0 1',
+      },
+      before,
+      after,
+    )
+    expect(m.classification).toBe('blunder')
+    expect(m.cpLoss).toBe(900)
+    expect(m.bestMoveSan).toBe('Nf3')
   })
 })

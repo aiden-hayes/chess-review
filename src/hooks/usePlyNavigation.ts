@@ -1,16 +1,27 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
+
+export interface NavActions {
+  next: () => void
+  prev: () => void
+  start: () => void
+  end: () => void
+}
 
 /**
- * Tracks which ply is shown and wires up keyboard navigation:
- *   ←/→  step back/forward one ply
- *   ↑ / Home  jump to the start
- *   ↓ / End   jump to the end
+ * Keyboard navigation for the review screen:
+ *   ←/→  previous/next
+ *   ↑ / Home  start of game
+ *   ↓ / End   end of game
+ *
+ * The screen decides what each action means (e.g. "next" while exploring a
+ * variation returns to the game), so this hook only maps keys to actions.
+ * The latest actions are kept in a ref so the listener never goes stale.
  */
-export function usePlyNavigation(lastPly: number) {
-  const [ply, setPlyRaw] = useState(0)
-
-  // Clamp so callers can pass anything (e.g. ply + 1 at the end of the game).
-  const setPly = useCallback((p: number) => setPlyRaw(Math.max(0, Math.min(lastPly, p))), [lastPly])
+export function useKeyboardNavigation(actions: NavActions) {
+  const latest = useRef(actions)
+  useEffect(() => {
+    latest.current = actions
+  })
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -18,22 +29,20 @@ export function usePlyNavigation(lastPly: number) {
       const target = e.target as HTMLElement
       if (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA') return
 
-      const actions: Record<string, (p: number) => number> = {
-        ArrowLeft: (p) => p - 1,
-        ArrowRight: (p) => p + 1,
-        ArrowUp: () => 0,
-        Home: () => 0,
-        ArrowDown: () => lastPly,
-        End: () => lastPly,
+      const map: Record<string, keyof NavActions> = {
+        ArrowLeft: 'prev',
+        ArrowRight: 'next',
+        ArrowUp: 'start',
+        Home: 'start',
+        ArrowDown: 'end',
+        End: 'end',
       }
-      const action = actions[e.key]
+      const action = map[e.key]
       if (!action) return
       e.preventDefault() // stop the page from scrolling
-      setPlyRaw((p) => Math.max(0, Math.min(lastPly, action(p))))
+      latest.current[action]()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lastPly])
-
-  return { ply, setPly }
+  }, [])
 }

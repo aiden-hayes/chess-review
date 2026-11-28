@@ -1,16 +1,21 @@
-import { useMemo, useRef, useState } from 'react'
+import { Chess, type Square } from 'chess.js'
+import { useMemo, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import { DEFAULT_DEPTH, DEPTH_OPTIONS } from '../analysis/config'
-import { buildReview } from '../analysis/review'
+import { analyzeMove, buildReview, uciLineToSan, type MoveInput } from '../analysis/review'
+import type { MoveAnalysis } from '../analysis/types'
 import { parseGame } from '../chess/parseGame'
+import type { PositionEval } from '../engine/types'
 import { useAnalysis, type AnalysisState } from '../hooks/useAnalysis'
-import { usePlyNavigation } from '../hooks/usePlyNavigation'
+import { useLiveEvals } from '../hooks/useLiveEvals'
+import { useKeyboardNavigation, type NavActions } from '../hooks/usePlyNavigation'
 import { deleteAnalysis } from '../storage/cache'
 import type { GameSummary } from '../types'
 import { ClassificationBadge } from './ClassificationBadge'
 import { CLASSIFICATION_INFO } from './classificationInfo'
 import { EvalBar } from './EvalBar'
 import { EvalGraph } from './EvalGraph'
+import { ExplorePanel } from './ExplorePanel'
 import { MoveDetails } from './MoveDetails'
 import { MoveList } from './MoveList'
 import { MoveStrip } from './MoveStrip'
@@ -34,9 +39,22 @@ interface Props {
   onBack: () => void
 }
 
+/** A move you made yourself while exploring (not part of the game). */
+interface ExploreMove extends MoveInput {
+  from: string
+  to: string
+}
+
+/** Explore mode: you've taken over the board at `branchPly` and played `moves`. */
+interface ExploreState {
+  branchPly: number
+  moves: ExploreMove[]
+}
+
 export function ReviewScreen({ game, onBack }: Props) {
   const parsed = useMemo(() => parseGame(game.pgn), [game.pgn])
-  const { ply, setPly } = usePlyNavigation(parsed.moves.length)
+  const lastPly = parsed.moves.length
+  const [ply, setPlyRaw] = useState(0)
 
   const [depth, setDepthRaw] = useState(readDepth)
   const [runId, setRunId] = useState(0)
@@ -48,6 +66,91 @@ export function ReviewScreen({ game, onBack }: Props) {
     [analysis, parsed],
   )
 
+  // ───────────── Explore mode ─────────────
+  const [explore, setExplore] = useState<ExploreState | null>(null)
+  const [selected, setSelected] = useState<string | null>(null) // tap-to-move: the square you picked up
+
+  /** Go to a ply of the actual game. Always leaves explore mode. */
+  function goToPly(p: number) {
+    setExplore(null)
+    setSelected(null)
+    setPlyRaw(Math.max(0, Math.min(lastPly, p)))
+  }
+
+  // What each navigation action means. While exploring:
+  //   next  → leave the variation and continue the real game from where you branched
+  //   prev  → take back your last explored move (back to the game when none are left)
+  const nav: NavActions = {
+    next: () => goToPly(explore ? explore.branchPly + 1 : ply + 1),
+    prev: () => {
+      if (!explore) return goToPly(ply - 1)
+      setSelected(null)
+      setExplore(explore.moves.length > 1 ? { ...explore, moves: explore.moves.slice(0, -1) } : null)
+    },
+    start: () => goToPly(0),
+    end: () => goToPly(lastPly),
+  }
+  useKeyboardNavigation(nav)
+
+  const exploreLast = explore?.moves.at(-1) ?? null
+  /** The position on the board right now. */
+  const boardFen = exploreLast ? exploreLast.fenAfter : parsed.positions[ply]
+  const sideToMove = boardFen.split(' ')[1] === 'w' ? 'w' : 'b'
+
+  // Engine evals for the variation: every position along it, current one first.
+  const exploreFens = explore ? explore.moves.map((m) => m.fenAfter) : []
+  const branchFen = explore ? parsed.positions[explore.branchPly] : null
+  const liveEval = useLiveEvals(
+    // The branch position is already analyzed if the game review is done.
+    review ? exploreFens : branchFen ? [branchFen, ...exploreFens] : [],
+    explore ? boardFen : null,
+    depth,
+  )
+  /** Eval of any position: the game analysis for game positions, the live engine otherwise. */
+  const evalOf = (fen: string, gamePly?: number) =>
+    gamePly !== undefined && review ? review.evals[gamePly] : liveEval(fen)
+
+  /** Try to play from→to on the current board. Returns false if illegal. */
+  function tryMove(from: string, to: string): boolean {
+    const chess = new Chess(boardFen)
+    let m
+    try {
+      m = chess.move({ from, to, promotion: 'q' }) // always promote to a queen (simplest UI)
+    } catch {
+      return false // illegal move
+    }
+    setSelected(null)
+
+    // Playing the move that was actually played in the game just steps forward.
+    if (!explore && parsed.moves[ply]?.uci === m.lan) {
+      setPlyRaw(ply + 1)
+      return true
+    }
+
+    const branchPly = explore?.branchPly ?? ply
+    const moves = explore?.moves ?? []
+    const move: ExploreMove = {
+      ply: branchPly + moves.length + 1,
+      color: m.color === 'w' ? 'white' : 'black',
+      san: m.san,
+      uci: m.lan,
+      from: m.from,
+      to: m.to,
+      fenBefore: m.before,
+      fenAfter: m.after,
+    }
+    setExplore({ branchPly, moves: [...moves, move] })
+    return true
+  }
+
+  /** Tap-to-move (phones): tap one of your pieces, then tap where it should go. */
+  function onSquareClick(square: string, pieceType: string | null) {
+    if (selected && selected !== square && tryMove(selected, square)) return
+    const ownPiece = pieceType?.[0] === sideToMove
+    setSelected(ownPiece && selected !== square ? square : null)
+  }
+
+  // ───────────── Depth / re-analysis ─────────────
   function setDepth(d: number) {
     setDepthRaw(d)
     try {
@@ -62,32 +165,76 @@ export function ReviewScreen({ game, onBack }: Props) {
     setRunId((n) => n + 1)
   }
 
-  // ----- What to draw on the board for the current ply -----
-  const lastMove = ply > 0 ? parsed.moves[ply - 1] : null
-  const moveReview = review && ply > 0 ? review.moves[ply - 1] : null
-  const currentEval = review?.evals[ply] ?? null
-
+  // ───────────── What to draw on the board ─────────────
   const squareStyles: Record<string, React.CSSProperties> = {}
-  if (lastMove) {
-    squareStyles[lastMove.from] = { backgroundColor: LAST_MOVE_COLOR }
-    // Tint the destination square with the move's classification color.
-    squareStyles[lastMove.to] = {
+  let arrows: { startSquare: string; endSquare: string; color: string }[] = []
+  let currentEval: PositionEval | null
+  let exploreAnalysis: MoveAnalysis | null = null
+
+  if (explore && exploreLast) {
+    currentEval = liveEval(boardFen) ?? null
+    const prevFen = exploreLast.fenBefore
+    const before = explore.moves.length === 1 ? evalOf(prevFen, explore.branchPly) : liveEval(prevFen)
+    if (before && currentEval) exploreAnalysis = analyzeMove(exploreLast, before, currentEval)
+
+    squareStyles[exploreLast.from] = { backgroundColor: LAST_MOVE_COLOR }
+    squareStyles[exploreLast.to] = {
       backgroundColor: LAST_MOVE_COLOR,
-      ...(moveReview && {
-        boxShadow: `inset 0 0 0 4px ${CLASSIFICATION_INFO[moveReview.classification].color}`,
+      ...(exploreAnalysis && {
+        boxShadow: `inset 0 0 0 4px ${CLASSIFICATION_INFO[exploreAnalysis.classification].color}`,
       }),
+    }
+    // While exploring, always show the engine's best move in the current position.
+    const best = currentEval?.bestMove
+    if (best) arrows = [{ startSquare: best.slice(0, 2), endSquare: best.slice(2, 4), color: BEST_ARROW_COLOR }]
+  } else {
+    const lastMove = ply > 0 ? parsed.moves[ply - 1] : null
+    const moveReview = review && ply > 0 ? review.moves[ply - 1] : null
+    currentEval = review?.evals[ply] ?? null
+    if (lastMove) {
+      squareStyles[lastMove.from] = { backgroundColor: LAST_MOVE_COLOR }
+      // Tint the destination square with the move's classification color.
+      squareStyles[lastMove.to] = {
+        backgroundColor: LAST_MOVE_COLOR,
+        ...(moveReview && {
+          boxShadow: `inset 0 0 0 4px ${CLASSIFICATION_INFO[moveReview.classification].color}`,
+        }),
+      }
+    }
+    // For any game move that wasn't Best, show the engine's choice as an arrow.
+    const best = moveReview?.bestMoveUci
+    if (best && moveReview.classification !== 'best' && moveReview.classification !== 'brilliant') {
+      arrows = [{ startSquare: best.slice(0, 2), endSquare: best.slice(2, 4), color: BEST_ARROW_COLOR }]
     }
   }
 
-  // For any move that wasn't Best, show the engine's choice as an arrow.
-  const showBestArrow =
-    moveReview?.bestMoveUci && moveReview.classification !== 'best' && moveReview.classification !== 'brilliant'
-  const arrows = showBestArrow
-    ? [{ startSquare: moveReview.bestMoveUci!.slice(0, 2), endSquare: moveReview.bestMoveUci!.slice(2, 4), color: BEST_ARROW_COLOR }]
-    : []
+  // Tap-to-move: highlight the picked-up piece and dot its legal destinations.
+  if (selected) {
+    squareStyles[selected] = { ...squareStyles[selected], backgroundColor: 'rgba(129, 182, 76, 0.55)' }
+    for (const m of new Chess(boardFen).moves({ square: selected as Square, verbose: true })) {
+      squareStyles[m.to] = {
+        ...squareStyles[m.to],
+        backgroundImage: m.captured
+          ? 'radial-gradient(circle, transparent 58%, rgba(0,0,0,0.22) 60%)'
+          : 'radial-gradient(circle, rgba(0,0,0,0.22) 22%, transparent 24%)',
+      }
+    }
+  }
+
+  // While the live engine is still thinking about a new position, keep showing
+  // the previous position's eval so the bar doesn't jump back to 50/50.
+  const previousEval = exploreAnalysis
+    ? null
+    : explore && exploreLast
+      ? explore.moves.length === 1
+        ? evalOf(exploreLast.fenBefore, explore.branchPly)
+        : liveEval(exploreLast.fenBefore)
+      : null
+  const barScore = currentEval?.score ?? previousEval?.score ?? null
 
   const top = game.userColor === 'white' ? game.black : game.white
   const bottom = game[game.userColor]
+  const shownPly = explore ? explore.branchPly : ply
 
   const badge = (m: { ply: number }) => {
     const c = review?.moves[m.ply - 1].classification
@@ -95,19 +242,8 @@ export function ReviewScreen({ game, onBack }: Props) {
     return c && c !== 'best' && c !== 'excellent' && c !== 'good' ? <ClassificationBadge value={c} /> : null
   }
 
-  // Swipe left/right on the board to step through moves (phones).
-  const touchStart = useRef<{ x: number; y: number } | null>(null)
-  const onTouchStart = (e: React.TouchEvent) => {
-    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
-  }
-  const onTouchEnd = (e: React.TouchEvent) => {
-    const start = touchStart.current
-    touchStart.current = null
-    if (!start) return
-    const dx = e.changedTouches[0].clientX - start.x
-    const dy = e.changedTouches[0].clientY - start.y
-    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) setPly(dx < 0 ? ply + 1 : ply - 1)
-  }
+  const branchLabel = (p: number) =>
+    p === 0 ? 'the start' : `${Math.ceil(p / 2)}${p % 2 === 1 ? '.' : '...'} ${parsed.moves[p - 1].san}`
 
   // Layout: on desktop (lg+) a two-column grid, board left and panel right.
   // On phones both columns use `display: contents`, so their children become
@@ -122,17 +258,21 @@ export function ReviewScreen({ game, onBack }: Props) {
       <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,600px)_1fr] lg:gap-6">
         {/* ── Board column ── */}
         <div className="max-lg:contents lg:flex lg:flex-col lg:gap-2">
-          <div className="order-1 flex flex-col gap-2">
-            <PlayerRow name={top.username} rating={top.rating} />
-            <div className="flex gap-2" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-              <EvalBar score={currentEval?.score ?? null} orientation={game.userColor} />
-              <div className="relative min-w-0 flex-1">
+          <div className="max-lg:order-1 flex flex-col gap-2">
+            <PlayerRow name={top.username} rating={top.rating} gameRating={review?.gameRating[top === game.white ? 'white' : 'black']} />
+            <div className="flex gap-2">
+              <EvalBar score={barScore} orientation={game.userColor} />
+              <div className={`relative min-w-0 flex-1 rounded-sm ${explore ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg' : ''}`}>
                 <Chessboard
                   options={{
                     id: 'review-board',
-                    position: parsed.positions[ply],
+                    position: boardFen,
                     boardOrientation: game.userColor, // auto-flip to the user's side
-                    allowDragging: false,
+                    // Take over at any point: drag (or tap) a piece to explore your own moves.
+                    allowDragging: true,
+                    canDragPiece: ({ piece }) => piece.pieceType[0] === sideToMove,
+                    onPieceDrop: ({ sourceSquare, targetSquare }) => !!targetSquare && tryMove(sourceSquare, targetSquare),
+                    onSquareClick: ({ square, piece }) => onSquareClick(square, piece?.pieceType ?? null),
                     allowDrawingArrows: false,
                     arrows,
                     squareStyles,
@@ -143,43 +283,57 @@ export function ReviewScreen({ game, onBack }: Props) {
                 />
               </div>
             </div>
-            <PlayerRow name={bottom.username} rating={bottom.rating} />
+            <PlayerRow name={bottom.username} rating={bottom.rating} gameRating={review?.gameRating[game.userColor]} />
             <div className="pl-8 lg:hidden">
-              <MoveStrip moves={parsed.moves} ply={ply} onSelect={setPly} renderBadge={badge} />
+              <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} />
             </div>
-            <NavButtons ply={ply} last={parsed.moves.length} setPly={setPly} />
+            <NavButtons ply={shownPly} last={lastPly} exploring={!!explore} nav={nav} />
           </div>
           {review && (
-            <div className="order-4">
-              <EvalGraph review={review} ply={ply} onSelect={setPly} />
+            <div className="max-lg:order-4">
+              <EvalGraph review={review} ply={shownPly} onSelect={goToPly} />
             </div>
           )}
         </div>
 
         {/* ── Side panel ── */}
         <aside className="max-lg:contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
-          <div className="order-3">
+          <div className="max-lg:order-3">
             <AnalysisStatus analysis={analysis} depth={depth} onDepthChange={setDepth} onReanalyze={reanalyze} />
           </div>
 
-          {review && (
-            <Card className="order-2 p-4">
-              <MoveDetails move={moveReview} evalAfter={currentEval} />
+          {explore ? (
+            <Card className="max-lg:order-2 border-accent/50 p-4">
+              <ExplorePanel
+                branchLabel={branchLabel(explore.branchPly)}
+                line={explore.moves}
+                lastMove={exploreAnalysis}
+                current={currentEval}
+                bestNowSan={currentEval ? uciLineToSan(boardFen, currentEval.pv.slice(0, 6)) : []}
+                onExit={() => goToPly(explore.branchPly)}
+              />
             </Card>
+          ) : (
+            review && (
+              <Card className="max-lg:order-2 p-4">
+                <MoveDetails move={ply > 0 ? review.moves[ply - 1] : null} evalAfter={currentEval} />
+                <p className="mt-2 text-xs text-muted">Drag or tap a piece to try your own move.</p>
+              </Card>
+            )
           )}
 
           {/* Full move list on desktop; phones use the MoveStrip under the board. */}
           <Card className="max-h-[420px] overflow-y-auto p-2 max-lg:hidden">
-            <MoveList moves={parsed.moves} ply={ply} onSelect={setPly} renderBadge={badge} />
+            <MoveList moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} />
           </Card>
 
           {review && (
-            <Card className="order-5 p-4">
+            <Card className="max-lg:order-5 p-4">
               <ReviewSummary review={review} game={game} />
             </Card>
           )}
 
-          <Card className="order-6 p-4">
+          <Card className="max-lg:order-6 p-4">
             <p className="text-sm text-muted">
               {game.timeControl} <span className="capitalize">{game.timeClass}</span> ·{' '}
               {game.opening ?? 'Unknown opening'}
@@ -198,23 +352,31 @@ function Card({ children, className = '' }: { children: React.ReactNode; classNa
   return <div className={`rounded-xl border border-border bg-surface ${className}`}>{children}</div>
 }
 
-function PlayerRow({ name, rating }: { name: string; rating: number }) {
+function PlayerRow({ name, rating, gameRating }: { name: string; rating: number; gameRating?: number | null }) {
   return (
     <div className="flex items-center gap-2 pl-8 text-sm">
       <span className="font-semibold">{name}</span>
       <span className="text-muted">({rating})</span>
+      {gameRating != null && (
+        <span
+          title="Estimated rating for how this player played this game"
+          className="ml-auto rounded bg-surface-2 px-1.5 py-0.5 text-xs text-zinc-300"
+        >
+          Played like <span className="font-semibold text-white">{gameRating}</span>
+        </span>
+      )}
     </div>
   )
 }
 
-function NavButtons({ ply, last, setPly }: { ply: number; last: number; setPly: (p: number) => void }) {
+function NavButtons({ ply, last, exploring, nav }: { ply: number; last: number; exploring: boolean; nav: NavActions }) {
   const btn = 'flex-1 rounded-lg bg-surface-2 py-2.5 text-lg hover:bg-border active:bg-border disabled:opacity-40'
   return (
     <div className="flex gap-2 pl-8">
-      <button className={btn} onClick={() => setPly(0)} disabled={ply === 0} aria-label="Start">⏮</button>
-      <button className={btn} onClick={() => setPly(ply - 1)} disabled={ply === 0} aria-label="Previous move">◀</button>
-      <button className={btn} onClick={() => setPly(ply + 1)} disabled={ply === last} aria-label="Next move">▶</button>
-      <button className={btn} onClick={() => setPly(last)} disabled={ply === last} aria-label="End">⏭</button>
+      <button className={btn} onClick={nav.start} disabled={ply === 0 && !exploring} aria-label="Start">⏮</button>
+      <button className={btn} onClick={nav.prev} disabled={ply === 0 && !exploring} aria-label="Previous move">◀</button>
+      <button className={btn} onClick={nav.next} disabled={ply === last} aria-label="Next move">▶</button>
+      <button className={btn} onClick={nav.end} disabled={ply === last && !exploring} aria-label="End">⏭</button>
     </div>
   )
 }

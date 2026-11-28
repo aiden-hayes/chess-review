@@ -23,6 +23,8 @@ export interface MoveAnalysis {
   winPctAfter: number
   /** How much win% the move gave away (never negative). */
   winDrop: number
+  /** Centipawns the move gave away (evals capped at ±1000, mate = ±1000). Used for the game rating. */
+  cpLoss: number
   /** Per-move accuracy, 0–100. */
   accuracy: number
   classification: Classification
@@ -48,4 +50,8 @@ export interface GameReview {
   moves: MoveAnalysis[]
   accuracy: Record<Color, number>
   counts: Record<Color, Record<Classification, number>>
+  /** Average centipawn loss per move. */
+  acpl: Record<Color, number>
+  /** Estimated rating for how each side played this game (null if too few moves). */
+  gameRating: Record<Color, number | null>
 }
