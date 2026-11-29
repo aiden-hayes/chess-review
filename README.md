@@ -7,6 +7,7 @@ A free, self-hosted take on chess.com's Game Review. Enter a chess.com username,
 - Eval bar, eval graph (click to jump), and best-move arrows
 - Every move labeled Brilliant / Best / Excellent / Good / Inaccuracy / Mistake / Blunder
 - Accuracy for both players, a count of each move type, and an estimated **game rating** ("played like a 1200")
+- **Captured pieces and material lead** ("+2") next to each player, like chess.com, updating as you step through or explore
 - **Explore mode**: at any point, drag or tap a piece to try your own moves; Stockfish grades them live and keeps showing the best move
 - Analyses cached in IndexedDB, so each game is only analyzed once
 - Works on phones and installs as an app that works offline

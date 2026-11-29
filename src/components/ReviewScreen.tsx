@@ -4,13 +4,15 @@ import { Chessboard } from 'react-chessboard'
 import { DEFAULT_DEPTH, DEPTH_OPTIONS } from '../analysis/config'
 import { analyzeMove, buildReview, uciLineToSan, type MoveInput } from '../analysis/review'
 import type { MoveAnalysis } from '../analysis/types'
+import { materialBalance, type MaterialSide } from '../chess/material'
 import { parseGame } from '../chess/parseGame'
 import type { PositionEval } from '../engine/types'
 import { useAnalysis, type AnalysisState } from '../hooks/useAnalysis'
 import { useLiveEvals } from '../hooks/useLiveEvals'
 import { useKeyboardNavigation, type NavActions } from '../hooks/usePlyNavigation'
 import { deleteAnalysis } from '../storage/cache'
-import type { GameSummary } from '../types'
+import type { Color, GameSummary } from '../types'
+import { CapturedPieces } from './CapturedPieces'
 import { ClassificationBadge } from './ClassificationBadge'
 import { CLASSIFICATION_INFO } from './classificationInfo'
 import { EvalBar } from './EvalBar'
@@ -263,6 +265,7 @@ export function ReviewScreen({ game, onBack }: Props) {
   const top = game[topColor]
   const bottom = game[game.userColor]
   const shownPly = explore ? explore.branchPly : ply
+  const material = materialBalance(boardFen)
 
   const badge = (m: { ply: number }) => {
     const c = review?.moves[m.ply - 1].classification
@@ -292,6 +295,8 @@ export function ReviewScreen({ game, onBack }: Props) {
               rating={top.rating}
               gameRating={review?.gameRating[topColor]}
               toMove={sideToMove === topColor[0]}
+              color={topColor}
+              material={material}
             />
             <div className="flex gap-2">
               <EvalBar score={barScore} orientation={game.userColor} />
@@ -329,6 +334,8 @@ export function ReviewScreen({ game, onBack }: Props) {
               rating={bottom.rating}
               gameRating={review?.gameRating[game.userColor]}
               toMove={sideToMove === game.userColor[0]}
+              color={game.userColor}
+              material={material}
             />
             <div className="pl-8 lg:hidden">
               <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} />
@@ -405,26 +412,39 @@ function PlayerRow({
   rating,
   gameRating,
   toMove,
+  color,
+  material,
 }: {
   name: string
   rating: number
   gameRating?: number | null
   /** True if it's this player's turn in the position on the board. */
   toMove: boolean
+  color: Color
+  /** Captured pieces and material lead for the position on the board. */
+  material: Record<Color, MaterialSide>
 }) {
   return (
     <div className="flex items-center gap-2 pl-8 text-sm">
-      <span className="font-semibold">{name}</span>
-      <span className="text-muted">({rating})</span>
-      {toMove && (
-        <span className="flex items-center gap-1 text-xs text-accent">
-          <span className="size-2 rounded-full bg-accent" /> to move
-        </span>
-      )}
+      <div className="flex min-w-0 flex-col">
+        <div className="flex items-center gap-2">
+          <span className="truncate font-semibold">{name}</span>
+          <span className="text-muted">({rating})</span>
+          {toMove && (
+            <span className="flex shrink-0 items-center gap-1 text-xs text-accent">
+              <span className="size-2 rounded-full bg-accent" /> to move
+            </span>
+          )}
+        </div>
+        {/* Fixed height so the board doesn't jump when the first piece is captured. */}
+        <div className="h-[18px]">
+          <CapturedPieces side={material[color]} capturedColor={color === 'white' ? 'black' : 'white'} />
+        </div>
+      </div>
       {gameRating != null && (
         <span
           title="Estimated rating for how this player played this game"
-          className="ml-auto rounded bg-surface-2 px-1.5 py-0.5 text-xs text-zinc-300"
+          className="ml-auto shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-xs text-zinc-300"
         >
           Played like <span className="font-semibold text-white">{gameRating}</span>
         </span>

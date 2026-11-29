@@ -4,6 +4,7 @@ import { classifyMove, moveAccuracy } from './classify'
 import { materialOffered } from './sacrifice'
 import { analyzeMove, uciLineToSan } from './review'
 import { cpFor, estimateRating } from './rating'
+import { materialBalance } from '../chess/material'
 import { formatScore, whiteWinPct, winPctFor } from './winProbability'
 
 describe('win probability', () => {
@@ -150,5 +151,27 @@ describe('game rating', () => {
     expect(m.classification).toBe('blunder')
     expect(m.cpLoss).toBe(900)
     expect(m.bestMoveSan).toBe('Nf3')
+  })
+})
+
+describe('material balance', () => {
+  it('is empty at the start', () => {
+    const m = materialBalance('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')
+    expect(m.white).toEqual({ captured: [], advantage: 0 })
+    expect(m.black).toEqual({ captured: [], advantage: 0 })
+  })
+
+  it('lists captured pieces and the lead', () => {
+    // White has taken a knight and a pawn; Black has taken a pawn.
+    const m = materialBalance('r1bqkbnr/ppp1pppp/8/8/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1')
+    expect(m.white).toEqual({ captured: ['p', 'n'], advantage: 3 })
+    expect(m.black).toEqual({ captured: ['p'], advantage: 0 })
+  })
+
+  it('does not count a promoted pawn as captured', () => {
+    // White promoted (two queens, 7 pawns); nothing was captured from White.
+    const m = materialBalance('4k3/8/8/8/8/8/PPPPPPPQ/RNBQKBNR w - - 0 1')
+    expect(m.black.captured).toEqual([])
+    expect(m.white.captured).toEqual(['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p', 'n', 'n', 'b', 'b', 'r', 'r', 'q'])
   })
 })
