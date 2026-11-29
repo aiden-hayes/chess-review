@@ -1,7 +1,9 @@
 import { CLASSIFICATIONS, type GameReview } from '../analysis/types'
-import type { GameSummary } from '../types'
+import type { Color, GameSummary } from '../types'
 import { ClassificationBadge } from './ClassificationBadge'
 import { CLASSIFICATION_INFO } from './classificationInfo'
+
+const missed = (review: GameReview, color: Color) => review.moves.filter((m) => m.color === color && m.missedWin).length
 
 /** Accuracy for both players plus a count of each move type. */
 export function ReviewSummary({ review, game }: { review: GameReview; game: GameSummary }) {
@@ -41,6 +43,12 @@ export function ReviewSummary({ review, game }: { review: GameReview; game: Game
           <span className="text-center tabular-nums">{review.counts.black[c]}</span>
         </div>
       ))}
+
+      <span className="mt-1 font-semibold text-blunder" title="Moves where a winning position slipped away">
+        Missed wins
+      </span>
+      <span className="mt-1 text-center tabular-nums">{missed(review, 'white')}</span>
+      <span className="mt-1 text-center tabular-nums">{missed(review, 'black')}</span>
     </div>
   )
 }

@@ -12,7 +12,7 @@
 // Every call is wrapped in try/catch: private browsing modes can block
 // IndexedDB, and the app should still work there, just without caching.
 
-import { createStore, del, get, keys, set } from 'idb-keyval'
+import { createStore, del, entries, get, keys, set } from 'idb-keyval'
 import type { RawAnalysis } from '../analysis/analyzeGame'
 
 /** Bump this if the RawAnalysis shape changes, so old entries are ignored. */
@@ -55,4 +55,24 @@ export async function listAnalyzedGameIds(): Promise<Set<string>> {
   } catch {
     return new Set()
   }
+}
+
+/**
+ * Every cached analysis, one per game. If a game was analyzed at several
+ * depths, the deepest one wins. Used by the stats page.
+ */
+export async function loadAllAnalyses(): Promise<Map<string, RawAnalysis>> {
+  const best = new Map<string, RawAnalysis>()
+  try {
+    const prefix = `v${SCHEMA_VERSION}|`
+    for (const [key, raw] of (await entries(store)) as [string, RawAnalysis][]) {
+      if (!key.startsWith(prefix)) continue
+      const gameId = key.split('|').slice(2).join('|')
+      const existing = best.get(gameId)
+      if (!existing || raw.depth > existing.depth) best.set(gameId, raw)
+    }
+  } catch {
+    /* no IndexedDB: no stats, but nothing breaks */
+  }
+  return best
 }

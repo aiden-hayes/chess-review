@@ -8,6 +8,8 @@ import type { GameSummary } from './types'
 // keeps the initial page (the game list) small and fast.
 const ReviewScreen = lazy(() => import('./components/ReviewScreen').then((m) => ({ default: m.ReviewScreen })))
 
+const StatsScreen = lazy(() => import('./components/StatsScreen').then((m) => ({ default: m.StatsScreen })))
+
 const LAST_USER_KEY = 'chess-review:last-username'
 
 function readLastUser(): string {
@@ -23,6 +25,7 @@ export default function App() {
   const { state, load } = useGames()
   const [selected, setSelected] = useState<GameSummary | null>(null)
   const [analyzedIds, setAnalyzedIds] = useState<Set<string>>(new Set())
+  const [view, setView] = useState<'games' | 'stats'>('games')
 
   // Refresh the "already analyzed" markers whenever we're showing the list.
   useEffect(() => {
@@ -99,12 +102,33 @@ export default function App() {
                   {state.skippedVariants > 0 && ` (skipped ${state.skippedVariants} variant games)`}.
                 </p>
               ) : (
-                <div className="flex flex-col gap-2">
-                  <p className="text-sm text-muted">
-                    {state.games.length} recent games
-                    {state.skippedVariants > 0 && ` · ${state.skippedVariants} variant games hidden`}
-                  </p>
-                  <GameList games={state.games} analyzedIds={analyzedIds} onSelect={setSelected} />
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm text-muted">
+                      {state.games.length} recent games
+                      {state.skippedVariants > 0 && ` · ${state.skippedVariants} variant games hidden`}
+                    </p>
+                    <div role="tablist" className="flex shrink-0 rounded-lg bg-surface p-0.5 text-sm">
+                      {(['games', 'stats'] as const).map((v) => (
+                        <button
+                          key={v}
+                          role="tab"
+                          aria-selected={view === v}
+                          onClick={() => setView(v)}
+                          className={`rounded-md px-3 py-1 capitalize ${view === v ? 'bg-surface-2 font-semibold text-white' : 'text-muted hover:text-white'}`}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {view === 'games' ? (
+                    <GameList games={state.games} analyzedIds={analyzedIds} onSelect={setSelected} />
+                  ) : (
+                    <Suspense fallback={<p className="text-muted">Loading stats…</p>}>
+                      <StatsScreen username={state.username} games={state.games} onOpenGame={setSelected} />
+                    </Suspense>
+                  )}
                 </div>
               ))}
           </>

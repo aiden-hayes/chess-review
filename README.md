@@ -8,6 +8,10 @@ A free, self-hosted take on chess.com's Game Review. Enter a chess.com username,
 - Every move labeled Brilliant / Best / Excellent / Good / Inaccuracy / Mistake / Blunder
 - Accuracy for both players, a count of each move type, and an estimated **game rating** ("played like a 1200")
 - **Captured pieces and material lead** ("+2") next to each player, like chess.com, updating as you step through or explore
+- **Key moments**: the few moves that decided the game (blunders, brilliancies, missed wins), one tap to jump to each
+- **Missed wins**: flags moves where you were clearly winning (about +3, or a forced mate) and let it slip, e.g. "Missed mate in 3!"
+- **Stats** tab: record, average accuracy and game rating, blunders per game, accuracy over time, results by time control and opening, plus one button to analyze all your games
+- **Move sounds** (move, capture, castle, check, mate), synthesized with Web Audio so no sound files are shipped; 🔊 button to turn them off
 - **Explore mode**: at any point, drag or tap a piece to try your own moves; Stockfish grades them live and keeps showing the best move
 - Analyses cached in IndexedDB, so each game is only analyzed once
 - Works on phones and installs as an app that works offline
@@ -90,6 +94,8 @@ chess.com API ──► GameSummary ──► parseGame (chess.js) ──► pos
 | `src/engine/` | Promise wrapper around Stockfish's UCI text protocol, running in a Web Worker |
 | `src/analysis/` | Win-probability math, classification, sacrifice detection, accuracy. **`config.ts` holds every tunable number.** |
 | `src/storage/` | IndexedDB cache |
+| `src/stats/` | Pure functions that aggregate many reviews into the Stats page numbers |
+| `src/sound/` | Move sounds generated with the Web Audio API (filtered noise taps plus tones) |
 | `src/hooks/`, `src/components/` | React UI. On phones the review screen flattens into one column (see the layout comment in `ReviewScreen.tsx`) and uses `MoveStrip` instead of `MoveList` |
 
 ### The engine
@@ -199,11 +205,9 @@ Everything above lives in **`src/analysis/config.ts`**. The cache stores only th
 
 ## Extending it
 
-The code is set up so two planned features can be added without restructuring:
+**Explaining mistakes with the Claude API.** `GameReview.moves` already has, for every move, the classification, the win% lost, the engine's best move, its line in SAN, and whether it was a missed win. A new `src/explain/` module can take `keyMoments(review.moves)`, build a prompt with the FEN, the move played, and the best line, and call the API. That costs money per request and the API key must not be shipped to the browser, so it needs a small backend proxy.
 
-**Explaining mistakes with the Claude API.** `GameReview.moves` already has, for every move, the classification, the win% lost, the engine's best move, and its line in SAN. A new `src/explain/` module can take the worst few moves (`moves.filter(m => m.classification === 'blunder' || ...)`), build a prompt with the FEN, the move played, and the best line, and call the API. Because this runs in the browser, the API key should go through a small backend proxy rather than being shipped to the client.
-
-**Stats across many games.** `buildReview` is a pure function and the cache holds the raw analysis for every game you've opened. `listAnalyzedGameIds()` plus `loadAnalysis()` gives you every review; `GameSummary.opening` is already normalized (move sequences stripped) so openings group cleanly. Accuracy over time, blunders by game phase (ply ranges), and results by opening are all aggregations over data you already have.
+**More stats.** `computeStats` in `src/stats/` is a pure function over `{ game, review }` pairs, so new numbers (blunders by game phase, accuracy when ahead vs behind, time-of-day results) are a few lines each, with tests in `computeStats.test.ts`. Missed-win thresholds live in `MISSED_WIN` in `config.ts`.
 
 ## Credits
 

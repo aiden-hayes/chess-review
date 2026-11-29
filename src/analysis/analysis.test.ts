@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseInfoLine } from '../engine/engine'
 import { classifyMove, moveAccuracy } from './classify'
 import { materialOffered } from './sacrifice'
-import { analyzeMove, uciLineToSan } from './review'
+import { analyzeMove, keyMoments, uciLineToSan } from './review'
 import { cpFor, estimateRating } from './rating'
 import { materialBalance } from '../chess/material'
 import { formatScore, whiteWinPct, winPctFor } from './winProbability'
@@ -173,5 +173,38 @@ describe('material balance', () => {
     const m = materialBalance('4k3/8/8/8/8/8/PPPPPPPQ/RNBQKBNR w - - 0 1')
     expect(m.black.captured).toEqual([])
     expect(m.white.captured).toEqual(['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p', 'n', 'n', 'b', 'b', 'r', 'r', 'q'])
+  })
+})
+
+describe('missed wins and key moments', () => {
+  const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+  const after = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
+  const move = { ply: 1, color: 'white' as const, san: 'e4', uci: 'e2e4', fenBefore: start, fenAfter: after }
+  const ev = (score: Parameters<typeof whiteWinPct>[0]) => ({ score, bestMove: 'd2d4', pv: ['d2d4'], depth: 10 })
+
+  it('flags going from clearly winning to roughly equal', () => {
+    const m = analyzeMove(move, ev({ type: 'cp', value: 500 }), ev({ type: 'cp', value: 50 }))
+    expect(m.missedWin).toBe(true)
+    expect(m.missedMateIn).toBeNull()
+  })
+
+  it('does not flag staying winning', () => {
+    expect(analyzeMove(move, ev({ type: 'cp', value: 900 }), ev({ type: 'cp', value: 600 })).missedWin).toBe(false)
+  })
+
+  it('flags a forced mate that disappears, but not a slower mate', () => {
+    const mate3 = ev({ type: 'mate', movesToMate: 3, winner: 'white' })
+    const lost = analyzeMove(move, mate3, ev({ type: 'cp', value: 2000 }))
+    expect(lost.missedMateIn).toBe(3)
+    expect(lost.missedWin).toBe(true)
+    const slower = analyzeMove(move, mate3, ev({ type: 'mate', movesToMate: 5, winner: 'white' }))
+    expect(slower.missedWin).toBe(false)
+  })
+
+  it('key moments are the biggest swings, in game order', () => {
+    const mk = (ply: number, winDrop: number, classification: 'blunder' | 'mistake' | 'good') =>
+      ({ ply, winDrop, classification, missedWin: false }) as Parameters<typeof keyMoments>[0][number]
+    const ks = keyMoments([mk(1, 2, 'good'), mk(2, 40, 'blunder'), mk(3, 15, 'mistake')])
+    expect(ks.map((m) => m.ply)).toEqual([2, 3])
   })
 })

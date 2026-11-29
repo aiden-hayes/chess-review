@@ -1,8 +1,9 @@
 import { Chess, type Square } from 'chess.js'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chessboard } from 'react-chessboard'
-import { DEFAULT_DEPTH, DEPTH_OPTIONS } from '../analysis/config'
-import { analyzeMove, buildReview, uciLineToSan, type MoveInput } from '../analysis/review'
+import { DEPTH_OPTIONS } from '../analysis/config'
+import { readSavedDepth, saveDepth } from '../analysis/depthSetting'
+import { analyzeMove, buildReview, keyMoments, uciLineToSan, type MoveInput } from '../analysis/review'
 import type { MoveAnalysis } from '../analysis/types'
 import { materialBalance, type MaterialSide } from '../chess/material'
 import { parseGame } from '../chess/parseGame'
@@ -10,6 +11,7 @@ import type { PositionEval } from '../engine/types'
 import { useAnalysis, type AnalysisState } from '../hooks/useAnalysis'
 import { useLiveEvals } from '../hooks/useLiveEvals'
 import { useKeyboardNavigation, type NavActions } from '../hooks/usePlyNavigation'
+import { playSound, setSoundEnabled, soundEnabled, soundForSan } from '../sound/sounds'
 import { deleteAnalysis } from '../storage/cache'
 import type { Color, GameSummary } from '../types'
 import { CapturedPieces } from './CapturedPieces'
@@ -18,23 +20,14 @@ import { CLASSIFICATION_INFO } from './classificationInfo'
 import { EvalBar } from './EvalBar'
 import { EvalGraph } from './EvalGraph'
 import { ExplorePanel } from './ExplorePanel'
+import { KeyMoments } from './KeyMoments'
 import { MoveDetails } from './MoveDetails'
 import { MoveList } from './MoveList'
 import { MoveStrip } from './MoveStrip'
 import { ReviewSummary } from './ReviewSummary'
 
-const DEPTH_KEY = 'chess-review:depth'
 const LAST_MOVE_COLOR = 'rgba(255, 214, 79, 0.45)'
 const BEST_ARROW_COLOR = 'rgba(129, 182, 76, 0.85)'
-
-function readDepth(): number {
-  try {
-    const d = Number(localStorage.getItem(DEPTH_KEY))
-    return (DEPTH_OPTIONS as readonly number[]).includes(d) ? d : DEFAULT_DEPTH
-  } catch {
-    return DEFAULT_DEPTH
-  }
-}
 
 interface Props {
   game: GameSummary
@@ -58,7 +51,7 @@ export function ReviewScreen({ game, onBack }: Props) {
   const lastPly = parsed.moves.length
   const [ply, setPlyRaw] = useState(0)
 
-  const [depth, setDepthRaw] = useState(readDepth)
+  const [depth, setDepthRaw] = useState(readSavedDepth)
   const [runId, setRunId] = useState(0)
   const analysis = useAnalysis(game.id, parsed.positions, depth, runId)
 
@@ -95,6 +88,23 @@ export function ReviewScreen({ game, onBack }: Props) {
   useKeyboardNavigation(nav)
 
   const exploreLast = explore?.moves.at(-1) ?? null
+
+  // Move sounds: whenever the position on the board changes, play the sound of
+  // the move that led to it (capture, check, castle...). Skipped on first render.
+  const [soundOn, setSoundOn] = useState(soundEnabled)
+  const displayedMove = exploreLast ?? parsed.moves[ply - 1] ?? null
+  const shownFenRef = useRef<string | null>(null)
+  const displayedFen = exploreLast ? exploreLast.fenAfter : parsed.positions[ply]
+  useEffect(() => {
+    const prev = shownFenRef.current
+    shownFenRef.current = displayedFen
+    if (prev === null || prev === displayedFen) return
+    playSound(displayedMove ? soundForSan(displayedMove.san) : 'move')
+  }, [displayedFen, displayedMove])
+  function toggleSound() {
+    setSoundEnabled(!soundOn)
+    setSoundOn(!soundOn)
+  }
   /** The position on the board right now. */
   const boardFen = exploreLast ? exploreLast.fenAfter : parsed.positions[ply]
   const sideToMove = boardFen.split(' ')[1] === 'w' ? 'w' : 'b'
@@ -182,11 +192,7 @@ export function ReviewScreen({ game, onBack }: Props) {
   // ───────────── Depth / re-analysis ─────────────
   function setDepth(d: number) {
     setDepthRaw(d)
-    try {
-      localStorage.setItem(DEPTH_KEY, String(d))
-    } catch {
-      /* ignore */
-    }
+    saveDepth(d)
   }
 
   async function reanalyze() {
@@ -266,6 +272,7 @@ export function ReviewScreen({ game, onBack }: Props) {
   const bottom = game[game.userColor]
   const shownPly = explore ? explore.branchPly : ply
   const material = materialBalance(boardFen)
+  const moments = useMemo(() => (review ? keyMoments(review.moves) : []), [review])
 
   const badge = (m: { ply: number }) => {
     const c = review?.moves[m.ply - 1].classification
@@ -316,7 +323,7 @@ export function ReviewScreen({ game, onBack }: Props) {
                     squareStyles,
                     darkSquareStyle: { backgroundColor: '#739552' },
                     lightSquareStyle: { backgroundColor: '#ebecd0' },
-                    animationDurationInMs: 150,
+                    animationDurationInMs: 200,
                   }}
                 />
                 {notice && (
@@ -340,7 +347,7 @@ export function ReviewScreen({ game, onBack }: Props) {
             <div className="pl-8 lg:hidden">
               <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} />
             </div>
-            <NavButtons ply={shownPly} last={lastPly} exploring={!!explore} nav={nav} />
+            <NavButtons ply={shownPly} last={lastPly} exploring={!!explore} nav={nav} soundOn={soundOn} onToggleSound={toggleSound} />
           </div>
           {review && (
             <div className="max-lg:order-4">
@@ -375,6 +382,12 @@ export function ReviewScreen({ game, onBack }: Props) {
                 </p>
               </Card>
             )
+          )}
+
+          {review && (
+            <Card className="max-lg:order-2 p-3">
+              <KeyMoments moments={moments} ply={shownPly} userColor={game.userColor} onSelect={goToPly} />
+            </Card>
           )}
 
           {/* Full move list on desktop; phones use the MoveStrip under the board. */}
@@ -453,7 +466,21 @@ function PlayerRow({
   )
 }
 
-function NavButtons({ ply, last, exploring, nav }: { ply: number; last: number; exploring: boolean; nav: NavActions }) {
+function NavButtons({
+  ply,
+  last,
+  exploring,
+  nav,
+  soundOn,
+  onToggleSound,
+}: {
+  ply: number
+  last: number
+  exploring: boolean
+  nav: NavActions
+  soundOn: boolean
+  onToggleSound: () => void
+}) {
   const btn = 'flex-1 rounded-lg bg-surface-2 py-2.5 text-lg hover:bg-border active:bg-border disabled:opacity-40'
   return (
     <div className="flex gap-2 pl-8">
@@ -461,6 +488,15 @@ function NavButtons({ ply, last, exploring, nav }: { ply: number; last: number; 
       <button className={btn} onClick={nav.prev} disabled={ply === 0 && !exploring} aria-label="Previous move">◀</button>
       <button className={btn} onClick={nav.next} disabled={ply === last} aria-label="Next move">▶</button>
       <button className={btn} onClick={nav.end} disabled={ply === last && !exploring} aria-label="End">⏭</button>
+      <button
+        className="w-11 shrink-0 rounded-lg bg-surface-2 text-base hover:bg-border"
+        onClick={onToggleSound}
+        aria-label={soundOn ? 'Turn move sounds off' : 'Turn move sounds on'}
+        aria-pressed={soundOn}
+        title={soundOn ? 'Sound on' : 'Sound off'}
+      >
+        {soundOn ? '🔊' : '🔇'}
+      </button>
     </div>
   )
 }

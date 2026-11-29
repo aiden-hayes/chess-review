@@ -24,6 +24,18 @@ export function MoveDetails({ move, evalAfter }: { move: MoveAnalysis | null; ev
         </span>
         {evalAfter && <span className="ml-auto font-mono text-sm text-muted">{formatScore(evalAfter.score)}</span>}
       </div>
+      {move.missedWin && (
+        <p className="rounded-md border border-blunder/40 bg-blunder/10 px-2.5 py-1.5 text-sm">
+          <span className="font-semibold text-blunder">
+            {move.missedMateIn ? `Missed mate in ${move.missedMateIn}!` : 'Missed win!'}
+          </span>{' '}
+          <span className="text-zinc-300">
+            {move.missedMateIn
+              ? `${move.bestMoveSan ?? 'The best move'} started a forced checkmate.`
+              : `You were winning (${formatScore(move.scoreBefore)} for ${move.color === 'white' ? 'White' : 'Black'}) and this let it slip.`}
+          </span>
+        </p>
+      )}
       {!isBestish && move.bestMoveSan && (
         <div className="text-sm">
           <p>

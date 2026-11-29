@@ -102,3 +102,16 @@ export const GAME_RATING = {
   roundTo: 25,
   minMoves: 8,
 } as const
+
+/**
+ * "Missed win": you were clearly winning before the move and not after it.
+ * In win% terms (from the mover's side): 75% is about +3 pawns, 60% about +1.
+ * Throwing away a forced mate always counts, whatever the numbers say.
+ */
+export const MISSED_WIN = {
+  wasWinningAtLeast: 75,
+  nowAtMost: 60,
+} as const
+
+/** How many "key moments" to list per game (the biggest swings). */
+export const KEY_MOMENTS_MAX = 6

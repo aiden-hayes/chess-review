@@ -11,7 +11,7 @@ import type { PositionEval } from '../engine/types'
 import type { Color } from '../types'
 import type { RawAnalysis } from './analyzeGame'
 import { classifyMove, moveAccuracy } from './classify'
-import { ACCURACY_WEIGHTING } from './config'
+import { ACCURACY_WEIGHTING, KEY_MOMENTS_MAX, MISSED_WIN } from './config'
 import { averageCpLoss, countMoves, cpFor, estimateRating } from './rating'
 import { isSacrifice } from './sacrifice'
 import { CLASSIFICATIONS, type Classification, type GameReview, type MoveAnalysis } from './types'
@@ -64,6 +64,15 @@ export function analyzeMove(move: MoveInput, before: PositionEval, after: Positi
   })
 
   const bestLineSan = uciLineToSan(move.fenBefore, before.pv.slice(0, BEST_LINE_LENGTH))
+
+  // Did a forced mate disappear? (Still mating, just slower, doesn't count.)
+  const hadMate = before.score.type === 'mate' && before.score.winner === move.color && before.score.movesToMate > 0
+  const stillMate = after.score.type === 'mate' && after.score.winner === move.color
+  const missedMateIn = hadMate && !stillMate && before.score.type === 'mate' ? before.score.movesToMate : null
+  const missedWin =
+    missedMateIn !== null ||
+    (winPctBefore >= MISSED_WIN.wasWinningAtLeast && winPctAfter <= MISSED_WIN.nowAtMost)
+
   return {
     ply: move.ply,
     color: move.color,
@@ -79,7 +88,27 @@ export function analyzeMove(move: MoveInput, before: PositionEval, after: Positi
     bestMoveUci: before.bestMove,
     bestMoveSan: bestLineSan[0] ?? null,
     bestLineSan,
+    missedWin,
+    missedMateIn,
+    scoreBefore: before.score,
   }
+}
+
+/**
+ * The moments that decided the game: blunders, mistakes, missed wins and
+ * brilliant moves, biggest swings first, capped at KEY_MOMENTS_MAX and then
+ * put back in game order.
+ */
+export function keyMoments(moves: MoveAnalysis[]): MoveAnalysis[] {
+  const interesting = moves.filter(
+    (m) => m.missedWin || m.classification === 'blunder' || m.classification === 'mistake' || m.classification === 'brilliant',
+  )
+  // Brilliant moves don't lose anything, so rank them by how big the moment felt instead.
+  const weight = (m: MoveAnalysis) => (m.classification === 'brilliant' ? 25 : m.winDrop + (m.missedWin ? 10 : 0))
+  return [...interesting]
+    .sort((a, b) => weight(b) - weight(a))
+    .slice(0, KEY_MOMENTS_MAX)
+    .sort((a, b) => a.ply - b.ply)
 }
 
 /** Convert an engine line like ["g1f3", "b8c6"] into SAN like ["Nf3", "Nc6"]. */

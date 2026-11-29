@@ -35,6 +35,12 @@ export interface MoveAnalysis {
   bestMoveSan: string | null
   /** Engine's top line from the position before this move, in SAN. */
   bestLineSan: string[]
+  /** You were winning before this move and not after it (see MISSED_WIN in config.ts). */
+  missedWin: boolean
+  /** If you had a forced mate before this move and it's gone now: how many moves it was. */
+  missedMateIn: number | null
+  /** How winning you were before the move, for the "you were +4.2" message. */
+  scoreBefore: PositionEval['score']
 }
 
 /**
