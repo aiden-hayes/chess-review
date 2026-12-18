@@ -53,7 +53,7 @@ export function EvalGraph({ review, ply, onSelect, showMarkFor = () => true }: P
   }
 
   const marked = review.moves.filter(
-    (m) => (m.classification === 'mistake' || m.classification === 'blunder' || m.classification === 'brilliant') && showMarkFor(m),
+    (m) => (m.classification === 'mistake' || m.classification === 'blunder' || m.classification === 'brilliant' || m.classification === 'tricky') && showMarkFor(m),
   )
 
   return (

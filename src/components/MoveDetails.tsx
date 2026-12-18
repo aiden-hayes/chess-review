@@ -21,7 +21,7 @@ export function MoveDetails({
   if (!move) return <p className="text-sm text-muted">Starting position. Use ← → to step through the game.</p>
 
   const info = CLASSIFICATION_INFO[move.classification]
-  const isBestish = move.classification === 'best' || move.classification === 'brilliant'
+  const isBestish = move.classification === 'best' || move.classification === 'brilliant' || move.classification === 'tricky'
   const moveLabel = `${Math.ceil(move.ply / 2)}${move.color === 'white' ? '.' : '...'} ${move.san}`
 
   return (
@@ -46,6 +46,11 @@ export function MoveDetails({
               ? `${move.bestMoveSan ?? 'The best move'} started a forced checkmate.`
               : `You were winning (${formatScore(move.scoreBefore)} for ${move.color === 'white' ? 'White' : 'Black'}) and this let it slip.`}
           </span>
+        </p>
+      )}
+      {move.classification === 'tricky' && (
+        <p className="text-sm text-muted">
+          A good move that set a trap: taking the bait in reply loses, and the opponent took it.
         </p>
       )}
       {!isBestish && move.bestMoveSan && (
