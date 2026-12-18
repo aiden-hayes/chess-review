@@ -1,28 +1,52 @@
-// Move sounds, synthesized with the Web Audio API.
+// Move sounds, played with the Web Audio API from three small samples:
+// lichess's "standard" set (AGPL-3.0+, see public/sound/CREDITS.md).
 //
-// No audio files: each sound is a few milliseconds of filtered noise (the
-// "wooden tap") plus an optional tone, shaped by a fast volume envelope.
-// That keeps the app download small and avoids licensing anyone's samples.
+//   move     -> Move.mp3            (wooden click)
+//   capture  -> Capture.mp3         (heavier knock)
+//   castle   -> two quick clicks    (king, then rook)
+//   check    -> click + a higher, quieter click right after
+//   gameEnd  -> GenericNotify.mp3
+//
+// Samples are fetched and decoded once, on the first user gesture.
 
 export type MoveSound = 'move' | 'capture' | 'castle' | 'check' | 'gameEnd'
 
 const STORAGE_KEY = 'chess-review:sound'
 
+const SAMPLE_URLS = {
+  move: '/sound/Move.mp3',
+  capture: '/sound/Capture.mp3',
+  notify: '/sound/GenericNotify.mp3',
+} as const
+type Sample = keyof typeof SAMPLE_URLS
+
 let ctx: AudioContext | null = null
-let noise: AudioBuffer | null = null
+const buffers: Partial<Record<Sample, AudioBuffer>> = {}
+let loading: Promise<void> | null = null
 
 function audio(): AudioContext | null {
   if (ctx) return ctx
   try {
     ctx = new AudioContext()
-    // 0.2s of white noise, reused for every tap.
-    noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.2), ctx.sampleRate)
-    const data = noise.getChannelData(0)
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
   } catch {
     ctx = null // no Web Audio (very old browser): stay silent
   }
   return ctx
+}
+
+/** Fetch and decode every sample once. Failures just leave that sound silent. */
+function loadSamples(c: AudioContext): Promise<void> {
+  loading ??= Promise.all(
+    (Object.keys(SAMPLE_URLS) as Sample[]).map(async (name) => {
+      try {
+        const res = await fetch(SAMPLE_URLS[name])
+        buffers[name] = await c.decodeAudioData(await res.arrayBuffer())
+      } catch {
+        /* offline or unsupported: skip this sample */
+      }
+    }),
+  ).then(() => undefined)
+  return loading
 }
 
 /**
@@ -32,7 +56,11 @@ function audio(): AudioContext | null {
  */
 export function unlockAudioOnFirstGesture() {
   const unlock = () => {
-    audio()?.resume()
+    const c = audio()
+    if (c) {
+      c.resume()
+      loadSamples(c)
+    }
     window.removeEventListener('pointerdown', unlock)
     window.removeEventListener('keydown', unlock)
   }
@@ -56,37 +84,17 @@ export function setSoundEnabled(on: boolean) {
   }
 }
 
-/** A short percussive tap: band-passed noise with a ~sharp attack and quick decay. */
-function tap(at: number, { freq = 1800, gain = 0.5, decay = 0.06 } = {}) {
+function play(name: Sample, at: number, { gain = 1, rate = 1 } = {}) {
   const c = ctx!
+  const buffer = buffers[name]
+  if (!buffer) return
   const src = c.createBufferSource()
-  src.buffer = noise
-  const filter = c.createBiquadFilter()
-  filter.type = 'bandpass'
-  filter.frequency.value = freq
-  filter.Q.value = 1.2
-  const env = c.createGain()
-  env.gain.setValueAtTime(0, at)
-  env.gain.linearRampToValueAtTime(gain, at + 0.003)
-  env.gain.exponentialRampToValueAtTime(0.001, at + decay)
-  src.connect(filter).connect(env).connect(c.destination)
+  src.buffer = buffer
+  src.playbackRate.value = rate
+  const vol = c.createGain()
+  vol.gain.value = gain
+  src.connect(vol).connect(c.destination)
   src.start(at)
-  src.stop(at + decay + 0.02)
-}
-
-/** A soft sine "ping" for checks and game end. */
-function tone(at: number, freq: number, duration: number, gain = 0.15) {
-  const c = ctx!
-  const osc = c.createOscillator()
-  osc.type = 'sine'
-  osc.frequency.value = freq
-  const env = c.createGain()
-  env.gain.setValueAtTime(0, at)
-  env.gain.linearRampToValueAtTime(gain, at + 0.01)
-  env.gain.exponentialRampToValueAtTime(0.001, at + duration)
-  osc.connect(env).connect(c.destination)
-  osc.start(at)
-  osc.stop(at + duration + 0.02)
 }
 
 export function playSound(kind: MoveSound) {
@@ -96,26 +104,21 @@ export function playSound(kind: MoveSound) {
   const t = c.currentTime + 0.005
   switch (kind) {
     case 'move':
-      tap(t, { freq: 1500 })
+      play('move', t)
       break
     case 'capture':
-      // Heavier and lower, with a second knock: a piece being knocked off.
-      tap(t, { freq: 900, gain: 0.8, decay: 0.09 })
-      tap(t + 0.035, { freq: 2200, gain: 0.35, decay: 0.05 })
+      play('capture', t)
       break
     case 'castle':
-      tap(t, { freq: 1500 })
-      tap(t + 0.09, { freq: 1300 })
+      play('move', t)
+      play('move', t + 0.08, { gain: 0.8, rate: 0.9 })
       break
     case 'check':
-      tap(t, { freq: 1500 })
-      tone(t, 880, 0.18)
+      play('move', t)
+      play('move', t + 0.06, { gain: 0.6, rate: 1.5 })
       break
     case 'gameEnd':
-      tap(t, { freq: 1200, gain: 0.6 })
-      tone(t, 523, 0.35)
-      tone(t + 0.12, 659, 0.35)
-      tone(t + 0.24, 784, 0.5)
+      play('notify', t)
       break
   }
 }

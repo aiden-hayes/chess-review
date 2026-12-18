@@ -180,7 +180,15 @@ export default function App() {
         <a className="underline" href="/engine/COPYING.txt" target="_blank" rel="noreferrer">
           GPL-3.0
         </a>
-        ), running on your device. Not affiliated with chess.com.
+        ), running on your device. Sounds from{' '}
+        <a className="underline" href="https://lichess.org" target="_blank" rel="noreferrer">
+          lichess
+        </a>{' '}
+        (
+        <a className="underline" href="/sound/CREDITS.md" target="_blank" rel="noreferrer">
+          AGPL-3.0
+        </a>
+        ). Not affiliated with chess.com.
       </footer>
     </div>
   )
