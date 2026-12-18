@@ -45,27 +45,43 @@ function loadSamples(c: AudioContext): Promise<void> {
         /* offline or unsupported: skip this sample */
       }
     }),
-  ).then(() => undefined)
+  ).then(() => {
+    // If a sample failed (e.g. a flaky connection), allow a retry on the next gesture.
+    if (Object.keys(SAMPLE_URLS).some((n) => !buffers[n as Sample])) loading = null
+  })
   return loading
+}
+
+// Events that count as a user gesture for unlocking audio. iOS Safari does
+// NOT accept pointerdown/touchstart from a finger; it needs touchend or click.
+const GESTURE_EVENTS = ['touchend', 'click', 'keydown', 'pointerup'] as const
+
+/** Resume the context inside a user gesture and play one silent sample (the iOS unlock trick). */
+function unlockNow(c: AudioContext) {
+  if (c.state !== 'running') c.resume().catch(() => {})
+  try {
+    const src = c.createBufferSource()
+    src.buffer = c.createBuffer(1, 1, c.sampleRate)
+    src.connect(c.destination)
+    src.start(0)
+  } catch {
+    /* ignore */
+  }
+  loadSamples(c)
 }
 
 /**
  * Browsers (especially iOS Safari) only allow audio after the user has
- * interacted with the page. Call once at startup: the first tap/click/key
- * press unlocks the audio context.
+ * interacted with the page. Call once at startup. Every tap/click/key press
+ * tries to unlock audio until it is actually running, and it keeps listening
+ * afterwards because iOS can suspend audio again (app switch, phone call).
  */
 export function unlockAudioOnFirstGesture() {
-  const unlock = () => {
+  const onGesture = () => {
     const c = audio()
-    if (c) {
-      c.resume()
-      loadSamples(c)
-    }
-    window.removeEventListener('pointerdown', unlock)
-    window.removeEventListener('keydown', unlock)
+    if (c && (c.state !== 'running' || !loading)) unlockNow(c)
   }
-  window.addEventListener('pointerdown', unlock)
-  window.addEventListener('keydown', unlock)
+  for (const ev of GESTURE_EVENTS) window.addEventListener(ev, onGesture, { passive: true })
 }
 
 export function soundEnabled(): boolean {
@@ -100,7 +116,17 @@ function play(name: Sample, at: number, { gain = 1, rate = 1 } = {}) {
 export function playSound(kind: MoveSound) {
   if (!soundEnabled()) return
   const c = audio()
-  if (!c || c.state !== 'running') return
+  if (!c) return
+  if (c.state !== 'running') {
+    // Suspended or "interrupted" (iOS). We're usually inside a tap here, so try
+    // to resume and play once it's running.
+    c.resume()
+      .then(() => {
+        if (c.state === 'running') playSound(kind)
+      })
+      .catch(() => {})
+    return
+  }
   const t = c.currentTime + 0.005
   switch (kind) {
     case 'move':
