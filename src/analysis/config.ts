@@ -113,5 +113,21 @@ export const MISSED_WIN = {
   nowAtMost: 60,
 } as const
 
+/**
+ * "Tricky" (our own rule; chess.com doesn't publish one). A move sets a trap
+ * that the opponent fell into. A move is Tricky when ALL of these hold:
+ *   - it's a good move itself: Best or Excellent (gave away at most
+ *     CLASSIFICATION_THRESHOLDS.excellent win%), and not already Brilliant,
+ *   - the opponent's reply was a capture, the natural-looking "take the bait"
+ *     move, and that capture cost them at least `minReplyDrop` win%
+ *     (10 = a Mistake or worse), so a safe reply existed and they missed it,
+ *   - before the move the mover wasn't already completely winning
+ *     (win% below `maxWinPctBefore`), where every reply loses anyway.
+ */
+export const TRICKY = {
+  minReplyDrop: 10,
+  maxWinPctBefore: 90,
+} as const
+
 /** How many "key moments" to list per game (the biggest swings). */
 export const KEY_MOMENTS_MAX = 6

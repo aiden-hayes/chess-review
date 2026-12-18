@@ -11,7 +11,7 @@ import type { PositionEval } from '../engine/types'
 import type { Color } from '../types'
 import type { RawAnalysis } from './analyzeGame'
 import { classifyMove, moveAccuracy } from './classify'
-import { ACCURACY_WEIGHTING, KEY_MOMENTS_MAX, MISSED_WIN } from './config'
+import { ACCURACY_WEIGHTING, KEY_MOMENTS_MAX, MISSED_WIN, TRICKY } from './config'
 import { averageCpLoss, countMoves, cpFor, estimateRating } from './rating'
 import { isSacrifice } from './sacrifice'
 import { CLASSIFICATIONS, type Classification, type GameReview, type MoveAnalysis } from './types'
@@ -21,7 +21,7 @@ import { whiteWinPct, winPctFor } from './winProbability'
 const BEST_LINE_LENGTH = 6
 
 export function buildReview(game: ParsedGame, raw: RawAnalysis): GameReview {
-  const moves = game.moves.map((move, i) => analyzeMove(move, raw.evals[i], raw.evals[i + 1]))
+  const moves = markTricky(game.moves.map((move, i) => analyzeMove(move, raw.evals[i], raw.evals[i + 1])))
 
   const acpl = { white: averageCpLoss(moves, 'white'), black: averageCpLoss(moves, 'black') }
   return {
@@ -95,16 +95,37 @@ export function analyzeMove(move: MoveInput, before: PositionEval, after: Positi
 }
 
 /**
+ * Relabel good moves that set a trap the opponent fell into as 'tricky'
+ * (rule and numbers: TRICKY in config.ts). It needs the opponent's reply,
+ * so it runs over the whole game after each move is analyzed on its own.
+ */
+export function markTricky(moves: MoveAnalysis[]): MoveAnalysis[] {
+  return moves.map((m, i) => {
+    const reply = moves[i + 1]
+    if (!reply) return m
+    const goodMove = m.classification === 'best' || m.classification === 'excellent'
+    const tookBait = reply.san.includes('x') && reply.winDrop >= TRICKY.minReplyDrop
+    return goodMove && tookBait && m.winPctBefore < TRICKY.maxWinPctBefore ? { ...m, classification: 'tricky' } : m
+  })
+}
+
+/**
  * The moments that decided the game: blunders, mistakes, missed wins and
  * brilliant moves, biggest swings first, capped at KEY_MOMENTS_MAX and then
  * put back in game order.
  */
 export function keyMoments(moves: MoveAnalysis[]): MoveAnalysis[] {
   const interesting = moves.filter(
-    (m) => m.missedWin || m.classification === 'blunder' || m.classification === 'mistake' || m.classification === 'brilliant',
+    (m) =>
+      m.missedWin ||
+      m.classification === 'blunder' ||
+      m.classification === 'mistake' ||
+      m.classification === 'brilliant' ||
+      m.classification === 'tricky',
   )
-  // Brilliant moves don't lose anything, so rank them by how big the moment felt instead.
-  const weight = (m: MoveAnalysis) => (m.classification === 'brilliant' ? 25 : m.winDrop + (m.missedWin ? 10 : 0))
+  // Brilliant and tricky moves don't lose anything, so rank them by how big the moment felt instead.
+  const weight = (m: MoveAnalysis) =>
+    m.classification === 'brilliant' ? 25 : m.classification === 'tricky' ? 15 : m.winDrop + (m.missedWin ? 10 : 0)
   return [...interesting]
     .sort((a, b) => weight(b) - weight(a))
     .slice(0, KEY_MOMENTS_MAX)

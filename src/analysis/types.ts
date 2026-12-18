@@ -3,6 +3,7 @@ import type { Color } from '../types'
 
 export const CLASSIFICATIONS = [
   'brilliant',
+  'tricky',
   'best',
   'excellent',
   'good',

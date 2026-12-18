@@ -12,6 +12,7 @@
 
   /* Move-classification colors (used by badges, the move list and the graph). */
   --color-brilliant: #26c2a3;
+  --color-tricky: #3d8fd6;
   --color-best: #81b64c;
   --color-excellent: #96bc4b;
   --color-good: #8ca2ad;

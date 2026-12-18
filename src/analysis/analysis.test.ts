@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseInfoLine } from '../engine/engine'
 import { classifyMove, moveAccuracy } from './classify'
 import { materialOffered } from './sacrifice'
-import { analyzeMove, keyMoments, uciLineToSan } from './review'
+import { analyzeMove, keyMoments, markTricky, uciLineToSan } from './review'
 import { cpFor, estimateRating } from './rating'
 import { materialBalance } from '../chess/material'
 import { formatScore, whiteWinPct, winPctFor } from './winProbability'
@@ -215,5 +215,25 @@ describe('multipv parsing', () => {
     expect(l.multipv).toBe(2)
     expect(l.score).toEqual({ type: 'cp', value: -15 })
     expect(l.pv).toEqual(['d2d4', 'd7d5'])
+  })
+})
+
+describe('tricky moves', () => {
+  const base = { ply: 1, color: 'white' as const, uci: 'e2e4', winPctAfter: 55, accuracy: 100, playedEngineMove: true,
+    bestMoveUci: null, bestMoveSan: null, bestLineSan: [], missedWin: false, missedMateIn: null, cpLoss: 0,
+    scoreBefore: { type: 'cp' as const, value: 0 } }
+  const mine = { ...base, san: 'Nd5', winPctBefore: 55, winDrop: 0, classification: 'best' as const }
+  const reply = (san: string, winDrop: number) =>
+    ({ ...base, ply: 2, color: 'black' as const, san, winPctBefore: 45, winDrop, classification: 'mistake' as const })
+
+  it('marks a good move whose bait the opponent captured badly', () => {
+    expect(markTricky([mine, reply('Nxd5', 15)])[0].classification).toBe('tricky')
+  })
+  it('needs the reply to be a capture that actually cost them', () => {
+    expect(markTricky([mine, reply('Nf6', 15)])[0].classification).toBe('best')
+    expect(markTricky([mine, reply('Nxd5', 3)])[0].classification).toBe('best')
+  })
+  it('skips moves when already completely winning', () => {
+    expect(markTricky([{ ...mine, winPctBefore: 95 }, reply('Nxd5', 15)])[0].classification).toBe('best')
   })
 })

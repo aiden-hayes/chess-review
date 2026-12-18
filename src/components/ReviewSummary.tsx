@@ -5,6 +5,37 @@ import { CLASSIFICATION_INFO } from './classificationInfo'
 
 const missed = (review: GameReview, color: Color) => review.moves.filter((m) => m.color === color && m.missedWin).length
 
+/**
+ * Compact accuracy + game rating for both players, kept near the top of the
+ * side panel so it's visible next to the board without scrolling.
+ */
+export function AccuracyCard({ review, game }: { review: GameReview; game: GameSummary }) {
+  const side = (color: Color) => (
+    <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
+      <span className="w-full truncate text-center text-xs text-muted" title={game[color].username}>
+        {game[color].username}
+      </span>
+      <span
+        className={`w-20 rounded py-1 text-center text-lg font-bold tabular-nums ${
+          color === 'white' ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-700'
+        }`}
+      >
+        {review.accuracy[color].toFixed(1)}
+      </span>
+      <span className="text-xs text-muted" title="Estimated rating for how this player played this game">
+        Game rating <span className="font-semibold text-white tabular-nums">{review.gameRating[color] ?? '—'}</span>
+      </span>
+    </div>
+  )
+  return (
+    <div className="flex items-center gap-3">
+      {side('white')}
+      <span className="shrink-0 text-sm font-semibold text-muted">Accuracy</span>
+      {side('black')}
+    </div>
+  )
+}
+
 /** Accuracy for both players plus a count of each move type. */
 export function ReviewSummary({ review, game }: { review: GameReview; game: GameSummary }) {
   return (

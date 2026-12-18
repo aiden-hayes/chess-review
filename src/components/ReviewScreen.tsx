@@ -25,7 +25,7 @@ import { MoveDetails } from './MoveDetails'
 import { MoveList } from './MoveList'
 import { MoveStrip } from './MoveStrip'
 import { DEFAULT_THEME, themeForUser } from './boardTheme'
-import { ReviewSummary } from './ReviewSummary'
+import { AccuracyCard, ReviewSummary } from './ReviewSummary'
 import { SettingsPanel } from './SettingsPanel'
 import { formatScore } from '../analysis/winProbability'
 
@@ -287,7 +287,7 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
     }
     // For any game move that wasn't Best, show the engine's choice as an arrow.
     const best = moveReview?.bestMoveUci
-    if (settings.bestMoveArrow && best && moveReview.classification !== 'best' && moveReview.classification !== 'brilliant') {
+    if (settings.bestMoveArrow && best && !['best', 'brilliant', 'tricky'].includes(moveReview.classification)) {
       arrows = [arrowFor(best, BEST_ARROW_COLOR)]
     }
     // Suggestion arrow: what to play now, in the position on the board.
@@ -336,9 +336,8 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
       : null
   const barScore = currentEval?.score ?? previousEval?.score ?? null
 
-  const topColor = game.userColor === 'white' ? 'black' : 'white'
-  const top = game[topColor]
-  const bottom = game[game.userColor]
+  // Each player's name sits on their side of the board (follows Flip board).
+  const topColor: Color = orientation === 'white' ? 'black' : 'white'
   const shownPly = explore ? explore.branchPly : ply
   const material = materialBalance(boardFen)
   // Settings → Review → Highlight key moves for: both players, only me, or only the opponent.
@@ -351,7 +350,7 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
   const colorFor = (m: { ply: number }) => {
     const c = review?.moves[m.ply - 1]?.classification
     if (!c || settings.moveColoring === 'off') return undefined
-    if (settings.moveColoring === 'keyMoves' && !['brilliant', 'inaccuracy', 'mistake', 'blunder'].includes(c)) return undefined
+    if (settings.moveColoring === 'keyMoves' && !['brilliant', 'tricky', 'inaccuracy', 'mistake', 'blunder'].includes(c)) return undefined
     return CLASSIFICATION_INFO[c].color
   }
   // Settings → Review → Show time spent on move.
@@ -378,6 +377,19 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
   // desktop, or below the board on phones.
   // Desktop: the board column is as tall as the window allows (100dvh minus
   // the top bar and padding) and stays put (sticky) while the panel scrolls.
+  const playerRow = (color: Color) => (
+    <div className="pl-8">
+      <PlayerRow
+        name={game[color].username}
+        rating={game[color].rating}
+        gameRating={review?.gameRating[color]}
+        toMove={sideToMove === color[0]}
+        color={color}
+        material={material}
+      />
+    </div>
+  )
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-sm">
@@ -396,9 +408,11 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
         </button>
       </div>
 
-      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,min(calc(100dvh_-_60px),calc(100vw_-_400px)))_minmax(320px,1fr)] lg:items-start lg:gap-5">
-        {/* ── Board ── */}
-        <div className="flex gap-2 lg:sticky lg:top-2">
+      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,min(calc(100dvh_-_150px),calc(100vw_-_480px)))_minmax(360px,1fr)] lg:items-start lg:gap-5">
+        {/* ── Board, with each player's name on their side and the move buttons below ── */}
+        <div className="flex flex-col gap-1.5 lg:sticky lg:top-2">
+        {playerRow(topColor)}
+        <div className="flex gap-2">
           <EvalBar score={barScore} orientation={orientation} />
           <div className={`relative min-w-0 flex-1 rounded-sm ${explore ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg' : ''}`}>
             <Chessboard
@@ -449,12 +463,11 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
             )}
           </div>
         </div>
-
-        {/* ── Side panel (below the board on phones) ── */}
-        <aside className="flex min-w-0 flex-col gap-3">
-          <div className="lg:hidden">
-            <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} colorFor={colorFor} />
-          </div>
+        {playerRow(orientation)}
+        <div className="mt-1 lg:hidden">
+          <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} colorFor={colorFor} />
+        </div>
+        <div className="mt-1 pl-8">
           <NavButtons
             ply={shownPly}
             last={lastPly}
@@ -465,23 +478,16 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
             soundOn={soundOn}
             onToggleSound={toggleSound}
           />
+        </div>
+        </div>
 
-          <Card className="flex flex-col gap-1 p-3">
-            {[top, bottom].map((player, i) => {
-              const color = i === 0 ? topColor : game.userColor
-              return (
-                <PlayerRow
-                  key={color}
-                  name={player.username}
-                  rating={player.rating}
-                  gameRating={review?.gameRating[color]}
-                  toMove={sideToMove === color[0]}
-                  color={color}
-                  material={material}
-                />
-              )
-            })}
-          </Card>
+        {/* ── Side panel (below the board on phones) ── */}
+        <aside className="flex min-w-0 flex-col gap-3">
+          {review && (
+            <Card className="p-3">
+              <AccuracyCard review={review} game={game} />
+            </Card>
+          )}
 
           {explore ? (
             <Card className="border-accent/50 p-4">
@@ -511,15 +517,15 @@ export function ReviewScreen({ game, onBack, onHome }: Props) {
 
           {review && <EvalGraph review={review} ply={shownPly} onSelect={goToPly} showMarkFor={isShownFor} />}
 
-          {settings.engine !== 'off' && (
-            <Card className="p-3">
-              <EngineLines fen={boardFen} lines={engineLines} depth={liveNow?.depth} count={settings.lines} />
-            </Card>
-          )}
-
           {review && (
             <Card className="p-3">
               <KeyMoments moments={moments} ply={shownPly} userColor={game.userColor} onSelect={goToPly} />
+            </Card>
+          )}
+
+          {settings.engine !== 'off' && (
+            <Card className="p-3">
+              <EngineLines fen={boardFen} lines={engineLines} depth={liveNow?.depth} count={settings.lines} />
             </Card>
           )}
 
@@ -653,22 +659,15 @@ function PlayerRow({
   material: Record<Color, MaterialSide>
 }) {
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <div className="flex min-w-0 flex-col">
-        <div className="flex items-center gap-2">
-          <span className="truncate font-semibold">{name}</span>
-          <span className="text-muted">({rating})</span>
-          {toMove && (
-            <span className="flex shrink-0 items-center gap-1 text-xs text-accent">
-              <span className="size-2 rounded-full bg-accent" /> to move
-            </span>
-          )}
-        </div>
-        {/* Fixed height so the board doesn't jump when the first piece is captured. */}
-        <div className="h-[18px]">
-          <CapturedPieces side={material[color]} capturedColor={color === 'white' ? 'black' : 'white'} />
-        </div>
-      </div>
+    // One fixed-height line, so the board doesn't jump when pieces get captured.
+    <div className="flex h-7 items-center gap-2 text-sm">
+      <span className={`size-3 shrink-0 rounded-sm ring-1 ring-border ${color === 'white' ? 'bg-zinc-100' : 'bg-zinc-900'}`} />
+      <span className="truncate font-semibold">{name}</span>
+      <span className="shrink-0 text-muted">({rating})</span>
+      <span className="min-w-0 overflow-hidden">
+        <CapturedPieces side={material[color]} capturedColor={color === 'white' ? 'black' : 'white'} />
+      </span>
+      {toMove && <span className="size-2 shrink-0 rounded-full bg-accent" title="To move" />}
       {gameRating != null && (
         <span
           title="Estimated rating for how this player played this game"

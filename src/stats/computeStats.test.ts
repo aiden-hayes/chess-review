@@ -11,7 +11,7 @@ function game(id: string, outcome: GameSummary['userOutcome'], day: number, open
   }
 }
 function review(accuracy: number, blunders: number): GameReview {
-  const counts = { brilliant: 0, best: 10, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: blunders }
+  const counts = { brilliant: 0, tricky: 0, best: 10, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: blunders }
   return {
     depth: 16, evals: [], moves: [], acpl: { white: 30, black: 30 },
     accuracy: { white: accuracy, black: 50 }, counts: { white: counts, black: counts },
