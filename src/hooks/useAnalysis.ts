@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { analyzePositions, type RawAnalysis } from '../analysis/analyzeGame'
-import { Engine, EngineDisposedError } from '../engine/engine'
+import { createEngine, Engine, EngineDisposedError } from '../engine/engine'
+import { getSettings } from '../settings/settings'
 import { loadAnalysis, saveAnalysis } from '../storage/cache'
 
 export type AnalysisState =
@@ -34,7 +35,7 @@ export function useAnalysis(gameId: string, positions: string[], depth: number, 
       }
 
       setState({ status: 'running', done: 0, total: positions.length })
-      engine = new Engine()
+      engine = createEngine({ variant: 'lite', threads: getSettings().threads })
       const raw = await analyzePositions(engine, positions, depth, (done, total) => {
         if (!cancelled) setState({ status: 'running', done, total })
       })

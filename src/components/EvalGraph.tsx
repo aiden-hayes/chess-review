@@ -8,6 +8,8 @@ interface Props {
   review: GameReview
   ply: number
   onSelect: (ply: number) => void
+  /** Which moves get colored dots (Settings → Highlight key moves for). Default: all. */
+  showMarkFor?: (move: GameReview['moves'][number]) => boolean
 }
 
 /**
@@ -16,7 +18,7 @@ interface Props {
  * Click anywhere to jump to that ply, or click and drag to scrub through the
  * game with the board following along.
  */
-export function EvalGraph({ review, ply, onSelect }: Props) {
+export function EvalGraph({ review, ply, onSelect, showMarkFor = () => true }: Props) {
   const data = review.evals.map((e, i) => ({ ply: i, white: whiteWinPct(e.score), label: formatScore(e.score) }))
   const lastPly = data.length - 1
   const dragging = useRef(false)
@@ -50,7 +52,9 @@ export function EvalGraph({ review, ply, onSelect }: Props) {
     dragging.current = false
   }
 
-  const marked = review.moves.filter((m) => m.classification === 'mistake' || m.classification === 'blunder' || m.classification === 'brilliant')
+  const marked = review.moves.filter(
+    (m) => (m.classification === 'mistake' || m.classification === 'blunder' || m.classification === 'brilliant') && showMarkFor(m),
+  )
 
   return (
     <div

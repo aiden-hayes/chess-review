@@ -8,10 +8,14 @@ interface Props {
   onSelect: (ply: number) => void
   /** Optional decoration rendered after each move's SAN (classification badge in Phase 4). */
   renderBadge?: (move: PlyMove) => ReactNode
+  /** Optional text color for a move (move strength coloring). */
+  colorFor?: (move: PlyMove) => string | undefined
+  /** Optional small text after the move, e.g. time spent ("3.2s"). */
+  noteFor?: (move: PlyMove) => string | undefined
 }
 
 /** Two-column move list (White | Black) grouped by move number. */
-export function MoveList({ moves, ply, onSelect, renderBadge }: Props) {
+export function MoveList({ moves, ply, onSelect, renderBadge, colorFor, noteFor }: Props) {
   const activeRef = useRef<HTMLButtonElement>(null)
 
   // Keep the current move visible as you arrow through a long game. Scroll
@@ -49,7 +53,8 @@ export function MoveList({ moves, ply, onSelect, renderBadge }: Props) {
         }`}
       >
         {renderBadge?.(m)}
-        {m.san}
+        <span style={{ color: colorFor?.(m) }}>{m.san}</span>
+        {noteFor?.(m) && <span className="ml-auto pl-1 text-[11px] text-muted">{noteFor(m)}</span>}
       </button>
     ) : (
       <span />

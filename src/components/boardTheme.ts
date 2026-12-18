@@ -37,7 +37,7 @@ function svgPieces(set: string): NonNullable<BoardTheme['pieces']> {
 
 /**
  * Brown wooden board with a bright yellow last-move highlight and gray/white
- * pieces (cburnett, recolored; GPLv2+, see public/piece/cburnett-gray/CREDITS.md).
+ * pieces (cburnett, recolored with near-black black pieces; GPLv2+, see public/piece/cburnett-gray/CREDITS.md).
  */
 export const BROWN_THEME: BoardTheme = {
   lightSquare: '#e9d7b4',
@@ -49,7 +49,12 @@ export const BROWN_THEME: BoardTheme = {
 /** Accounts that get the brown board when their games are reviewed. */
 const BROWN_THEME_USERS = new Set(['jimmy-426'])
 
-/** Pick the board theme for the account whose game is being reviewed. */
-export function themeForUser(username: string): BoardTheme {
+/**
+ * Pick the board theme: the Settings choice, or for "auto" the brown board
+ * for the accounts listed above and the green one for everyone else.
+ */
+export function themeForUser(username: string, choice: 'auto' | 'green' | 'brown' = 'auto'): BoardTheme {
+  if (choice === 'green') return DEFAULT_THEME
+  if (choice === 'brown') return BROWN_THEME
   return BROWN_THEME_USERS.has(username.toLowerCase()) ? BROWN_THEME : DEFAULT_THEME
 }

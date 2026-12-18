@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { analyzePositions } from '../analysis/analyzeGame'
 import { parseGame } from '../chess/parseGame'
-import { Engine, EngineDisposedError } from '../engine/engine'
+import { createEngine, Engine, EngineDisposedError } from '../engine/engine'
+import { getSettings } from '../settings/settings'
 import { saveAnalysis } from '../storage/cache'
 import type { GameSummary } from '../types'
 
@@ -34,7 +35,7 @@ export function useBatchAnalysis(onGameDone: () => void) {
 
   const start = useCallback(async (games: GameSummary[], depth: number) => {
     if (engineRef.current || games.length === 0) return
-    const engine = new Engine()
+    const engine = createEngine({ variant: 'lite', threads: getSettings().threads })
     engineRef.current = engine
     try {
       for (let i = 0; i < games.length; i++) {

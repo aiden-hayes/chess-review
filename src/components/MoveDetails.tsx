@@ -8,7 +8,16 @@ import { CLASSIFICATION_INFO } from './classificationInfo'
  * Explains the move that was just played: its label, the eval, and (for
  * anything less than Best) what the engine wanted instead.
  */
-export function MoveDetails({ move, evalAfter }: { move: MoveAnalysis | null; evalAfter: PositionEval | null }) {
+export function MoveDetails({
+  move,
+  evalAfter,
+  timeSpent,
+}: {
+  move: MoveAnalysis | null
+  evalAfter: PositionEval | null
+  /** Time the player took for this move, already formatted ("12s"), if known and enabled. */
+  timeSpent?: string
+}) {
   if (!move) return <p className="text-sm text-muted">Starting position. Use ← → to step through the game.</p>
 
   const info = CLASSIFICATION_INFO[move.classification]
@@ -22,7 +31,10 @@ export function MoveDetails({ move, evalAfter }: { move: MoveAnalysis | null; ev
         <span className="font-semibold">
           {moveLabel} <span style={{ color: info.color }}>is {verdict(info.label)}</span>
         </span>
-        {evalAfter && <span className="ml-auto font-mono text-sm text-muted">{formatScore(evalAfter.score)}</span>}
+        <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-sm text-muted">
+          {timeSpent && <span title="Time spent on this move">⏱ {timeSpent}</span>}
+          {evalAfter && <span>{formatScore(evalAfter.score)}</span>}
+        </span>
       </div>
       {move.missedWin && (
         <p className="rounded-md border border-blunder/40 bg-blunder/10 px-2.5 py-1.5 text-sm">

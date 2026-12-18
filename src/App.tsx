@@ -68,8 +68,14 @@ export default function App() {
   }
 
   return (
-    <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-4 px-3 py-4 sm:gap-6 sm:px-4 sm:py-6">
-      <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+    <div
+      className={`mx-auto flex min-h-full flex-col ${
+        selected ? 'max-w-[1600px] gap-3 px-2 py-2 sm:px-3' : 'max-w-6xl gap-4 px-3 py-4 sm:gap-6 sm:px-4 sm:py-6'
+      }`}
+    >
+      {/* While reviewing, the review screen's own top bar (Home, Back, Settings)
+          replaces this header so the board gets the screen. */}
+      <header className={`flex-wrap items-center justify-between gap-3 sm:gap-4 ${selected ? 'hidden' : 'flex'}`}>
         <div className="flex items-center gap-3">
           <button onClick={goHome} className="text-xl font-bold tracking-tight">
             ♞ Chess Review
@@ -112,7 +118,7 @@ export default function App() {
       <main className="flex-1">
         {selected ? (
           <Suspense fallback={<p className="text-muted">Loading review…</p>}>
-            <ReviewScreen key={selected.id} game={selected} onBack={() => setSelected(null)} />
+            <ReviewScreen key={selected.id} game={selected} onBack={() => setSelected(null)} onHome={goHome} />
           </Suspense>
         ) : (
           <>

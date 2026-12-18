@@ -208,3 +208,12 @@ describe('missed wins and key moments', () => {
     expect(ks.map((m) => m.ply)).toEqual([2, 3])
   })
 })
+
+describe('multipv parsing', () => {
+  it('returns secondary lines when asked', () => {
+    const l = parseInfoLine('info depth 12 multipv 2 score cp -15 pv d2d4 d7d5', 'white', true)!
+    expect(l.multipv).toBe(2)
+    expect(l.score).toEqual({ type: 'cp', value: -15 })
+    expect(l.pv).toEqual(['d2d4', 'd7d5'])
+  })
+})
