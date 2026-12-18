@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { GameList } from './components/GameList'
+import { LandingPage, type QuickUser } from './components/LandingPage'
 import { useGames } from './hooks/useGames'
 import { listAnalyzedGameIds } from './storage/cache'
+import { addSearch, clearSearchHistory, readSearchHistory } from './storage/searchHistory'
 import type { GameSummary } from './types'
 
 // The review screen pulls in the board and chart libraries. Loading it lazily
@@ -11,6 +13,13 @@ const ReviewScreen = lazy(() => import('./components/ReviewScreen').then((m) => 
 const StatsScreen = lazy(() => import('./components/StatsScreen').then((m) => ({ default: m.StatsScreen })))
 
 const LAST_USER_KEY = 'chess-review:last-username'
+
+// One-tap shortcuts on the landing page, so common accounts don't need typing.
+const QUICK_USERS: QuickUser[] = [
+  { name: 'jimmy-426' },
+  { name: 'sexychesser4' },
+  { name: 'kai-426', note: '🗑️ hangs his queen for fun' },
+]
 
 function readLastUser(): string {
   try {
@@ -22,7 +31,8 @@ function readLastUser(): string {
 
 export default function App() {
   const [username, setUsername] = useState(readLastUser)
-  const { state, load } = useGames()
+  const { state, load, reset } = useGames()
+  const [history, setHistory] = useState(readSearchHistory)
   const [selected, setSelected] = useState<GameSummary | null>(null)
   const [analyzedIds, setAnalyzedIds] = useState<Set<string>>(new Set())
   const [view, setView] = useState<'games' | 'stats'>('games')
@@ -32,30 +42,48 @@ export default function App() {
     if (!selected) listAnalyzedGameIds().then(setAnalyzedIds)
   }, [selected, state.status])
 
-  // Auto-load the last username on first visit.
-  useEffect(() => {
-    if (username) load(username)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    if (!username.trim()) return
+  function loadUser(name: string) {
+    const trimmed = name.trim()
+    if (!trimmed) return
     try {
-      localStorage.setItem(LAST_USER_KEY, username.trim())
+      localStorage.setItem(LAST_USER_KEY, trimmed)
     } catch {
       /* storage unavailable; not important */
     }
+    setUsername(trimmed)
+    setHistory(addSearch(trimmed))
     setSelected(null)
-    load(username)
+    load(trimmed)
+  }
+
+  function goHome() {
+    setSelected(null)
+    setView('games')
+    reset()
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    loadUser(username)
   }
 
   return (
     <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-4 px-3 py-4 sm:gap-6 sm:px-4 sm:py-6">
       <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-        <button onClick={() => setSelected(null)} className="text-xl font-bold tracking-tight">
-          ♞ Chess Review
-        </button>
+        <div className="flex items-center gap-3">
+          <button onClick={goHome} className="text-xl font-bold tracking-tight">
+            ♞ Chess Review
+          </button>
+          {(selected || state.status !== 'idle') && (
+            <button
+              type="button"
+              onClick={goHome}
+              className="rounded-lg border border-border px-3 py-1 text-sm text-muted hover:border-accent hover:text-white"
+            >
+              ⌂ Home
+            </button>
+          )}
+        </div>
         {/* On phones the search form takes the full width, and is hidden while
             reviewing a game so the board gets the screen. */}
         <form onSubmit={submit} className={`flex w-full gap-2 sm:w-auto ${selected ? 'max-sm:hidden' : ''}`}>
@@ -89,7 +117,15 @@ export default function App() {
         ) : (
           <>
             {state.status === 'idle' && (
-              <p className="text-muted">Enter a chess.com username to see recent games.</p>
+              <LandingPage
+                quickUsers={QUICK_USERS}
+                history={history}
+                onSearch={loadUser}
+                onClearHistory={() => {
+                  clearSearchHistory()
+                  setHistory([])
+                }}
+              />
             )}
             {state.status === 'loading' && <p className="text-muted">Fetching games for {state.username}…</p>}
             {state.status === 'error' && (
