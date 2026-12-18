@@ -33,5 +33,11 @@ export function useGames() {
     }
   }, [])
 
-  return { state, load }
+  // Back to the empty landing state, cancelling any search still running.
+  const reset = useCallback(() => {
+    inFlight.current?.abort()
+    setState({ status: 'idle' })
+  }, [])
+
+  return { state, load, reset }
 }
