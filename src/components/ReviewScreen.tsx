@@ -1,6 +1,6 @@
 import { Chess, type Square } from 'chess.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Chessboard } from 'react-chessboard'
+import { Chessboard, defaultArrowOptions } from 'react-chessboard'
 import { DEPTH_OPTIONS } from '../analysis/config'
 import { readSavedDepth, saveDepth } from '../analysis/depthSetting'
 import { analyzeMove, buildReview, keyMoments, uciLineToSan, type MoveInput } from '../analysis/review'
@@ -27,7 +27,18 @@ import { MoveStrip } from './MoveStrip'
 import { ReviewSummary } from './ReviewSummary'
 
 const LAST_MOVE_COLOR = 'rgba(255, 214, 79, 0.45)'
-const BEST_ARROW_COLOR = 'rgba(129, 182, 76, 0.85)'
+// Deep green reads clearly on both the light and the green board squares.
+const BEST_ARROW_COLOR = '#15781b'
+
+// Slimmer best-move arrow that starts at the base of the piece and stops just
+// short of the target square's center, so it doesn't hide either piece.
+const ARROW_OPTIONS = {
+  ...defaultArrowOptions,
+  arrowWidthDenominator: 7, // 1/7 of a square wide (default 1/5)
+  arrowStartOffset: 0.3, // start near the base of the piece, not its center
+  arrowLengthReducerDenominator: 5, // stop the head a bit before the center
+  opacity: 0.8,
+}
 
 interface Props {
   game: GameSummary
@@ -320,6 +331,7 @@ export function ReviewScreen({ game, onBack }: Props) {
                     onSquareClick: ({ square, piece }) => onSquareClick(square, piece?.pieceType ?? null),
                     allowDrawingArrows: false,
                     arrows,
+                    arrowOptions: ARROW_OPTIONS,
                     squareStyles,
                     darkSquareStyle: { backgroundColor: '#739552' },
                     lightSquareStyle: { backgroundColor: '#ebecd0' },
