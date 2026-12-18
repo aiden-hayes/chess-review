@@ -267,6 +267,16 @@ export function ReviewScreen({ game, onBack }: Props) {
     }
   }
 
+  // Check / checkmate: a red glow on the king in check, plus a small badge
+  // ("+" for check, "#" for mate) drawn in the corner by the square renderer.
+  const kingStatus = checkStatus(boardFen)
+  if (kingStatus) {
+    squareStyles[kingStatus.square] = {
+      ...squareStyles[kingStatus.square],
+      backgroundImage: 'radial-gradient(circle, rgba(239, 68, 68, 0.85) 0%, rgba(239, 68, 68, 0.35) 45%, transparent 70%)',
+    }
+  }
+
   // While the live engine is still thinking about a new position, keep showing
   // the previous position's eval so the bar doesn't jump back to 50/50.
   const previousEval = exploreAnalysis
@@ -295,6 +305,8 @@ export function ReviewScreen({ game, onBack }: Props) {
     p === 0 ? 'the start' : `${Math.ceil(p / 2)}${p % 2 === 1 ? '.' : '...'} ${parsed.moves[p - 1].san}`
 
   // Layout: on desktop (lg+) a two-column grid, board left and panel right.
+  // The board column shrinks with the window height (384px ≈ header, player
+  // rows, buttons and eval graph) so the board and the graph fit on screen together.
   // On phones both columns use `display: contents`, so their children become
   // one flat flex column, and `order-*` stacks them in a phone-friendly order:
   // board → this move's feedback → analysis status → graph → summary → info.
@@ -304,7 +316,7 @@ export function ReviewScreen({ game, onBack }: Props) {
         ← Back to games
       </button>
 
-      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,600px)_1fr] lg:gap-6">
+      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,clamp(360px,calc(100dvh_-_384px),600px))_1fr] lg:gap-6">
         {/* ── Board column ── */}
         <div className="max-lg:contents lg:flex lg:flex-col lg:gap-2">
           <div className="max-lg:order-1 flex flex-col gap-2">
@@ -332,6 +344,13 @@ export function ReviewScreen({ game, onBack }: Props) {
                     allowDrawingArrows: false,
                     arrows,
                     arrowOptions: ARROW_OPTIONS,
+                    // Our own square renderer, so the check/mate badge can sit on the king's square.
+                    squareRenderer: ({ square, children }) => (
+                      <div style={{ position: 'relative', width: '100%', height: '100%', ...squareStyles[square] }}>
+                        {children}
+                        {kingStatus?.square === square && <CheckBadge mate={kingStatus.mate} />}
+                      </div>
+                    ),
                     squareStyles,
                     darkSquareStyle: { backgroundColor: '#739552' },
                     lightSquareStyle: { backgroundColor: '#ebecd0' },
@@ -575,5 +594,28 @@ function AnalysisStatus({
       )}
       {analysis.status === 'error' && <p className="text-sm text-blunder">{analysis.message}</p>}
     </Card>
+  )
+}
+
+/** If the side to move is in check, which square its king is on and whether it's mate. */
+function checkStatus(fen: string): { square: string; mate: boolean } | null {
+  const chess = new Chess(fen)
+  if (!chess.inCheck()) return null
+  const square = chess.findPiece({ type: 'k', color: chess.turn() })[0]
+  return square ? { square, mate: chess.isCheckmate() } : null
+}
+
+/** Little round badge in the corner of the king's square: "+" for check, "#" for checkmate. */
+function CheckBadge({ mate }: { mate: boolean }) {
+  return (
+    <span
+      title={mate ? 'Checkmate' : 'Check'}
+      aria-label={mate ? 'Checkmate' : 'Check'}
+      className={`pointer-events-none absolute top-[2%] right-[2%] z-20 flex size-[38%] max-h-6 max-w-6 items-center justify-center rounded-full font-bold leading-none text-white shadow ring-2 ring-zinc-900 ${
+        mate ? 'bg-red-600 text-[clamp(10px,2.5vw,14px)]' : 'bg-orange-500 text-[clamp(11px,2.8vw,16px)]'
+      }`}
+    >
+      {mate ? '#' : '+'}
+    </span>
   )
 }
