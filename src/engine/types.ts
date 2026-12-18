@@ -16,6 +16,14 @@ export interface PositionEval {
   /** Principal variation: the engine's expected line, in UCI, starting with bestMove. */
   pv: string[]
   depth: number
+  /** With MultiPV: the top lines, best first (lines[0] matches score/pv). */
+  lines?: EngineLine[]
+}
+
+/** One engine line: its score (White's POV) and moves in UCI. */
+export interface EngineLine {
+  score: Score
+  pv: string[]
 }
 
 /**

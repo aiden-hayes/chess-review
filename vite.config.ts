@@ -33,7 +33,16 @@ export default defineConfig({
         // Precache the app shell, the engine (the .wasm is ~1.8 MB) and the move sounds.
         globPatterns: ['**/*.{js,css,html,svg,png,wasm,mp3}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        // The full Stockfish 19 (~95 MB) and the multi-threaded lite build are
+        // only fetched when picked in Settings → Engine, so keep them out of
+        // the install download. The full one is cached on first use below.
+        globIgnores: ['**/engine/stockfish-19-single.*', '**/engine/stockfish-19-lite.*'],
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) => /\/engine\/stockfish-19(-single|-lite)\.(js|wasm)$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: { cacheName: 'engine-optional', expiration: { maxEntries: 4 } },
+          },
           {
             // chess.com API: always try the network, but fall back to the last
             // response when offline so your game list still shows up.

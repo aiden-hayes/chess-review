@@ -6,6 +6,8 @@ interface Props {
   ply: number
   onSelect: (ply: number) => void
   renderBadge?: (move: PlyMove) => ReactNode
+  /** Optional text color for a move (move strength coloring). */
+  colorFor?: (move: PlyMove) => string | undefined
 }
 
 /** How long after the last scroll event a swipe counts as finished (covers iOS momentum). */
@@ -20,7 +22,7 @@ const SCROLL_IDLE_MS = 150
  * follows move by move; step with the buttons and the strip scrolls to keep
  * the current move centered.
  */
-export function MoveStrip({ moves, ply, onSelect, renderBadge }: Props) {
+export function MoveStrip({ moves, ply, onSelect, renderBadge, colorFor }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const items = useRef(new Map<number, HTMLButtonElement>())
   // True while the user is touching the strip or it is still coasting from their swipe.
@@ -146,7 +148,7 @@ export function MoveStrip({ moves, ply, onSelect, renderBadge }: Props) {
                     <span className={current ? 'text-black/60' : 'text-muted'}>{move.moveNumber}.</span>
                   )}
                   {renderBadge?.(move)}
-                  {move.san}
+                  <span style={current ? undefined : { color: colorFor?.(move) }}>{move.san}</span>
                 </>
               ) : (
                 'Start'

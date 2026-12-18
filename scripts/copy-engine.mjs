@@ -14,7 +14,17 @@ const src = join(root, 'node_modules/stockfish/bin')
 const dest = join(root, 'public/engine')
 
 mkdirSync(dest, { recursive: true })
-for (const file of ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']) {
+// lite-single: default. lite: multi-threaded (used when the page is
+// cross-origin isolated and Threads > 1). single: the full ~95 MB network,
+// only downloaded if you pick it in Settings → Engine.
+for (const file of [
+  'stockfish-19-lite-single.js',
+  'stockfish-19-lite-single.wasm',
+  'stockfish-19-lite.js',
+  'stockfish-19-lite.wasm',
+  'stockfish-19-single.js',
+  'stockfish-19-single.wasm',
+]) {
   copyFileSync(join(src, file), join(dest, file))
 }
 // Stockfish is GPL-3.0: when we serve the engine publicly we also serve its license.

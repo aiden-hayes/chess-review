@@ -1,17 +1,17 @@
 import { Chess, type Square } from 'chess.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chessboard, defaultArrowOptions } from 'react-chessboard'
-import { DEPTH_OPTIONS } from '../analysis/config'
-import { readSavedDepth, saveDepth } from '../analysis/depthSetting'
 import { analyzeMove, buildReview, keyMoments, uciLineToSan, type MoveInput } from '../analysis/review'
 import type { MoveAnalysis } from '../analysis/types'
 import { materialBalance, type MaterialSide } from '../chess/material'
+import { formatSpent, moveTimes } from '../chess/clocks'
 import { parseGame } from '../chess/parseGame'
 import type { PositionEval } from '../engine/types'
 import { useAnalysis, type AnalysisState } from '../hooks/useAnalysis'
 import { useLiveEvals } from '../hooks/useLiveEvals'
 import { useKeyboardNavigation, type NavActions } from '../hooks/usePlyNavigation'
 import { playSound, setSoundEnabled, soundEnabled, soundForSan } from '../sound/sounds'
+import { useSettings } from '../settings/settings'
 import { deleteAnalysis } from '../storage/cache'
 import type { Color, GameSummary } from '../types'
 import { CapturedPieces } from './CapturedPieces'
@@ -26,9 +26,14 @@ import { MoveList } from './MoveList'
 import { MoveStrip } from './MoveStrip'
 import { DEFAULT_THEME, themeForUser } from './boardTheme'
 import { ReviewSummary } from './ReviewSummary'
+import { SettingsPanel } from './SettingsPanel'
+import { formatScore } from '../analysis/winProbability'
 
 // Deep green reads clearly on both the light and the green board squares.
 const BEST_ARROW_COLOR = '#15781b'
+/** Suggestion arrow (best move in the current position) and threat arrow. */
+const SUGGESTION_ARROW_COLOR = '#2f6fd6'
+const THREAT_ARROW_COLOR = '#d23c3c'
 
 // Slimmer best-move arrow that starts at the base of the piece and stops just
 // short of the target square's center, so it doesn't hide either piece.
@@ -42,7 +47,10 @@ const ARROW_OPTIONS = {
 
 interface Props {
   game: GameSummary
+  /** Back to the game list (the search results). */
   onBack: () => void
+  /** Back to the landing page. */
+  onHome: () => void
 }
 
 /** A move you made yourself while exploring (not part of the game). */
@@ -57,13 +65,19 @@ interface ExploreState {
   moves: ExploreMove[]
 }
 
-export function ReviewScreen({ game, onBack }: Props) {
+export function ReviewScreen({ game, onBack, onHome }: Props) {
+  const settings = useSettings()
   const parsed = useMemo(() => parseGame(game.pgn), [game.pgn])
   const lastPly = parsed.moves.length
   const [ply, setPlyRaw] = useState(0)
+  /** Seconds spent per ply, from the PGN's clock comments (null if unavailable). */
+  const times = useMemo(() => moveTimes(game.pgn, lastPly), [game.pgn, lastPly])
 
-  const [depth, setDepthRaw] = useState(readSavedDepth)
+  const depth = settings.reviewDepth
   const [runId, setRunId] = useState(0)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [flipped, setFlipped] = useState(false)
+  const orientation: Color = flipped ? (game.userColor === 'white' ? 'black' : 'white') : game.userColor
   const analysis = useAnalysis(game.id, parsed.positions, depth, runId)
 
   // Classification is pure and fast, so we rebuild it from the raw evals.
@@ -96,7 +110,28 @@ export function ReviewScreen({ game, onBack }: Props) {
     start: () => goToPly(0),
     end: () => goToPly(lastPly),
   }
-  useKeyboardNavigation(nav)
+
+  // ───────────── Autoplay ─────────────
+  // Steps through the game on a timer (Settings → Review → Delay between moves).
+  const [playRequested, setPlaying] = useState(false)
+  // Stops by itself at the last move or when you try your own move.
+  const playing = playRequested && !explore && ply < lastPly
+  useEffect(() => {
+    if (!playing) return
+    const t = setTimeout(() => setPlyRaw((p) => Math.min(lastPly, p + 1)), settings.autoplayDelay)
+    return () => clearTimeout(t)
+  }, [playing, ply, explore, lastPly, settings.autoplayDelay])
+  function toggleAutoplay() {
+    if (playing) return setPlaying(false)
+    if (explore) goToPly(explore.branchPly)
+    else if (ply >= lastPly) setPlyRaw(0) // at the end: start over
+    setPlaying(true)
+  }
+
+  useKeyboardNavigation(
+    { ...nav, toggleAutoplay, flip: () => setFlipped((f) => !f) },
+    settings.hotkeys && !settingsOpen,
+  )
 
   const exploreLast = explore?.moves.at(-1) ?? null
 
@@ -120,14 +155,26 @@ export function ReviewScreen({ game, onBack }: Props) {
   const boardFen = exploreLast ? exploreLast.fenAfter : parsed.positions[ply]
   const sideToMove = boardFen.split(' ')[1] === 'w' ? 'w' : 'b'
 
-  // Engine evals for the variation: every position along it, current one first.
+  // Live engine (Settings → Engine → Analysis): the position on the board
+  // first, then every position along an explored variation, then the threat check.
   const exploreFens = explore ? explore.moves.map((m) => m.fenAfter) : []
   const branchFen = explore ? parsed.positions[explore.branchPly] : null
+  const threatFen = settings.showThreats ? nullMoveFen(boardFen) : null
   const liveEval = useLiveEvals(
-    // The branch position is already analyzed if the game review is done.
-    review ? exploreFens : branchFen ? [branchFen, ...exploreFens] : [],
-    explore ? boardFen : null,
-    depth,
+    [
+      // The branch position is already analyzed if the game review is done.
+      ...(review ? exploreFens : branchFen ? [branchFen, ...exploreFens] : []),
+      ...(threatFen ? [threatFen] : []),
+    ],
+    boardFen,
+    {
+      enabled: settings.engine !== 'off',
+      variant: settings.engine === 'full' ? 'full' : 'lite',
+      threads: settings.threads,
+      depth: settings.maxTime ? 30 : depth,
+      movetime: settings.maxTime * 1000,
+      multipv: settings.lines,
+    },
   )
   /** Eval of any position: the game analysis for game positions, the live engine otherwise. */
   const evalOf = (fen: string, gamePly?: number) =>
@@ -200,22 +247,19 @@ export function ReviewScreen({ game, onBack }: Props) {
     setSelected(ownPiece && selected !== square ? square : null)
   }
 
-  // ───────────── Depth / re-analysis ─────────────
-  function setDepth(d: number) {
-    setDepthRaw(d)
-    saveDepth(d)
-  }
-
+  // ───────────── Re-analysis ─────────────
   async function reanalyze() {
     await deleteAnalysis(game.id, depth)
     setRunId((n) => n + 1)
   }
 
   // ───────────── What to draw on the board ─────────────
-  // Board colors and pieces depend on whose games are being reviewed.
-  const theme = themeForUser(game[game.userColor].username)
+  // Board colors and pieces depend on whose games are being reviewed (or Settings → Board).
+  const theme = themeForUser(game[game.userColor].username, settings.boardTheme)
   const squareStyles: Record<string, React.CSSProperties> = {}
   let arrows: { startSquare: string; endSquare: string; color: string }[] = []
+  /** Classification icon drawn in the corner of the last move's square. */
+  let boardBadge: { square: string; classification: MoveAnalysis['classification'] } | null = null
   let currentEval: PositionEval | null
   let exploreAnalysis: MoveAnalysis | null = null
 
@@ -226,35 +270,37 @@ export function ReviewScreen({ game, onBack }: Props) {
     if (before && currentEval) exploreAnalysis = analyzeMove(exploreLast, before, currentEval)
 
     squareStyles[exploreLast.from] = { backgroundColor: theme.lastMove }
-    squareStyles[exploreLast.to] = {
-      backgroundColor: theme.lastMove,
-      ...(exploreAnalysis && {
-        boxShadow: `inset 0 0 0 4px ${CLASSIFICATION_INFO[exploreAnalysis.classification].color}`,
-      }),
-    }
-    // While exploring, always show the engine's best move in the current position.
+    squareStyles[exploreLast.to] = { backgroundColor: theme.lastMove }
+    if (exploreAnalysis) boardBadge = { square: exploreLast.to, classification: exploreAnalysis.classification }
+    // While exploring, show the engine's best move in the current position.
     const best = currentEval?.bestMove
-    if (best) arrows = [{ startSquare: best.slice(0, 2), endSquare: best.slice(2, 4), color: BEST_ARROW_COLOR }]
+    if (best && (settings.bestMoveArrow || settings.suggestionArrow)) arrows = [arrowFor(best, BEST_ARROW_COLOR)]
   } else {
     const lastMove = ply > 0 ? parsed.moves[ply - 1] : null
     const moveReview = review && ply > 0 ? review.moves[ply - 1] : null
-    currentEval = review?.evals[ply] ?? null
+    // Before the review finishes, the live engine can still fill the eval bar.
+    currentEval = review?.evals[ply] ?? liveEval(boardFen) ?? null
     if (lastMove) {
       squareStyles[lastMove.from] = { backgroundColor: theme.lastMove }
-      // Tint the destination square with the move's classification color.
-      squareStyles[lastMove.to] = {
-        backgroundColor: theme.lastMove,
-        ...(moveReview && {
-          boxShadow: `inset 0 0 0 4px ${CLASSIFICATION_INFO[moveReview.classification].color}`,
-        }),
-      }
+      squareStyles[lastMove.to] = { backgroundColor: theme.lastMove }
+      if (moveReview) boardBadge = { square: lastMove.to, classification: moveReview.classification }
     }
     // For any game move that wasn't Best, show the engine's choice as an arrow.
     const best = moveReview?.bestMoveUci
-    if (best && moveReview.classification !== 'best' && moveReview.classification !== 'brilliant') {
-      arrows = [{ startSquare: best.slice(0, 2), endSquare: best.slice(2, 4), color: BEST_ARROW_COLOR }]
+    if (settings.bestMoveArrow && best && moveReview.classification !== 'best' && moveReview.classification !== 'brilliant') {
+      arrows = [arrowFor(best, BEST_ARROW_COLOR)]
+    }
+    // Suggestion arrow: what to play now, in the position on the board.
+    const suggestion = (currentEval ?? liveEval(boardFen))?.bestMove
+    if (settings.suggestionArrow && suggestion && !arrows.some((a) => a.startSquare + a.endSquare === suggestion.slice(0, 4))) {
+      arrows = [...arrows, arrowFor(suggestion, SUGGESTION_ARROW_COLOR)]
     }
   }
+
+  // Threats: the opponent's best move if they could move again right now.
+  const threat = threatFen ? liveEval(threatFen)?.bestMove : null
+  if (threat) arrows = [...arrows, arrowFor(threat, THREAT_ARROW_COLOR)]
+  if (!settings.classificationOnBoard) boardBadge = null
 
   // Tap-to-move: highlight the picked-up piece and dot its legal destinations.
   if (selected) {
@@ -295,7 +341,22 @@ export function ReviewScreen({ game, onBack }: Props) {
   const bottom = game[game.userColor]
   const shownPly = explore ? explore.branchPly : ply
   const material = materialBalance(boardFen)
-  const moments = useMemo(() => (review ? keyMoments(review.moves) : []), [review])
+  // Settings → Review → Highlight key moves for: both players, only me, or only the opponent.
+  const isShownFor = (m: { color: Color }) =>
+    settings.keyMovesFor === 'both' || (settings.keyMovesFor === 'me') === (m.color === game.userColor)
+  const allMoments = useMemo(() => (review ? keyMoments(review.moves) : []), [review])
+  const moments = allMoments.filter(isShownFor)
+
+  // Settings → Analysis → Move strength coloring.
+  const colorFor = (m: { ply: number }) => {
+    const c = review?.moves[m.ply - 1]?.classification
+    if (!c || settings.moveColoring === 'off') return undefined
+    if (settings.moveColoring === 'keyMoves' && !['brilliant', 'inaccuracy', 'mistake', 'blunder'].includes(c)) return undefined
+    return CLASSIFICATION_INFO[c].color
+  }
+  // Settings → Review → Show time spent on move.
+  const spentFor = (m: { ply: number }) =>
+    settings.showTimeSpent && times ? formatSpent(times[m.ply - 1]) : undefined
 
   const badge = (m: { ply: number }) => {
     const c = review?.moves[m.ply - 1].classification
@@ -306,103 +367,124 @@ export function ReviewScreen({ game, onBack }: Props) {
   const branchLabel = (p: number) =>
     p === 0 ? 'the start' : `${Math.ceil(p / 2)}${p % 2 === 1 ? '.' : '...'} ${parsed.moves[p - 1].san}`
 
-  // Layout: on desktop (lg+) a two-column grid, board left and panel right.
-  // The board column shrinks with the window height (384px ≈ header, player
-  // rows, buttons and eval graph) so the board and the graph fit on screen together.
-  // On phones both columns use `display: contents`, so their children become
-  // one flat flex column, and `order-*` stacks them in a phone-friendly order:
-  // board → this move's feedback → analysis status → graph → summary → info.
-  return (
-    <div className="flex flex-col gap-3 lg:gap-4">
-      <button onClick={onBack} className="self-start py-1 text-sm text-muted hover:text-white">
-        ← Back to games
-      </button>
+  // Engine lines for the position on the board (Settings → Engine → Number of lines).
+  const liveNow = liveEval(boardFen)
+  const engineLines = liveNow ? (liveNow.lines ?? [{ score: liveNow.score, pv: liveNow.pv }]) : []
 
-      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,clamp(360px,calc(100dvh_-_384px),600px))_1fr] lg:gap-6">
-        {/* ── Board column ── */}
-        <div className="max-lg:contents lg:flex lg:flex-col lg:gap-2">
-          <div className="max-lg:order-1 flex flex-col gap-2">
-            <PlayerRow
-              name={top.username}
-              rating={top.rating}
-              gameRating={review?.gameRating[topColor]}
-              toMove={sideToMove === topColor[0]}
-              color={topColor}
-              material={material}
-            />
-            <div className="flex gap-2">
-              <EvalBar score={barScore} orientation={game.userColor} />
-              <div className={`relative min-w-0 flex-1 rounded-sm ${explore ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg' : ''}`}>
-                <Chessboard
-                  options={{
-                    id: 'review-board',
-                    position: boardFen,
-                    boardOrientation: game.userColor, // auto-flip to the user's side
-                    // Take over at any point: drag (or tap) a piece to explore your own moves.
-                    allowDragging: true,
-                    // Any piece can be picked up; dropping the wrong side's piece explains whose turn it is.
-                    onPieceDrop: ({ piece, sourceSquare, targetSquare }) => onPieceDrop(piece.pieceType, sourceSquare, targetSquare),
-                    onSquareClick: ({ square, piece }) => onSquareClick(square, piece?.pieceType ?? null),
-                    allowDrawingArrows: false,
-                    arrows,
-                    arrowOptions: ARROW_OPTIONS,
-                    // Our own square renderer, so the check/mate badge can sit on the king's square.
-                    squareRenderer: ({ square, children }) => (
-                      <div style={{ position: 'relative', width: '100%', height: '100%', ...squareStyles[square] }}>
-                        {children}
-                        {kingStatus?.square === square && <CheckBadge mate={kingStatus.mate} />}
-                      </div>
-                    ),
-                    squareStyles,
-                    darkSquareStyle: { backgroundColor: theme.darkSquare },
-                    lightSquareStyle: { backgroundColor: theme.lightSquare },
-                    ...(theme !== DEFAULT_THEME && {
-                      // Coordinates in the opposite square color, so they stay readable.
-                      darkSquareNotationStyle: { color: theme.lightSquare },
-                      lightSquareNotationStyle: { color: theme.darkSquare },
-                    }),
-                    ...(theme.pieces && { pieces: theme.pieces }),
-                    animationDurationInMs: 200,
-                  }}
-                />
-                {notice && (
-                  <div
-                    role="status"
-                    className="pointer-events-none absolute inset-x-3 top-3 z-10 rounded-lg bg-zinc-900/95 px-3 py-2 text-center text-sm text-white shadow-lg"
-                  >
-                    {notice}
+  const moveSquare = shownPly > 0 && !explore ? parsed.moves[shownPly - 1] : null
+
+  // Layout. The board gets the screen: above it there's only a slim bar
+  // (Home, Back to games, Settings); everything else goes to the side panel on
+  // desktop, or below the board on phones.
+  // Desktop: the board column is as tall as the window allows (100dvh minus
+  // the top bar and padding) and stays put (sticky) while the panel scrolls.
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2 text-sm">
+        <button onClick={onHome} className="rounded-lg border border-border px-3 py-1.5 text-muted hover:border-accent hover:text-white">
+          ⌂ Home
+        </button>
+        <button onClick={onBack} className="rounded-lg border border-border px-3 py-1.5 text-muted hover:border-accent hover:text-white">
+          ← Back to games
+        </button>
+        <button
+          onClick={() => setSettingsOpen(true)}
+          className="ml-auto rounded-lg border border-border px-3 py-1.5 text-muted hover:border-accent hover:text-white"
+          aria-haspopup="dialog"
+        >
+          ⚙ Settings
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,min(calc(100dvh_-_60px),calc(100vw_-_400px)))_minmax(320px,1fr)] lg:items-start lg:gap-5">
+        {/* ── Board ── */}
+        <div className="flex gap-2 lg:sticky lg:top-2">
+          <EvalBar score={barScore} orientation={orientation} />
+          <div className={`relative min-w-0 flex-1 rounded-sm ${explore ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg' : ''}`}>
+            <Chessboard
+              options={{
+                id: 'review-board',
+                position: boardFen,
+                boardOrientation: orientation, // the user's side at the bottom, unless flipped
+                // Take over at any point: drag (or tap) a piece to explore your own moves.
+                allowDragging: true,
+                // Any piece can be picked up; dropping the wrong side's piece explains whose turn it is.
+                onPieceDrop: ({ piece, sourceSquare, targetSquare }) => onPieceDrop(piece.pieceType, sourceSquare, targetSquare),
+                onSquareClick: ({ square, piece }) => onSquareClick(square, piece?.pieceType ?? null),
+                allowDrawingArrows: false,
+                arrows,
+                arrowOptions: ARROW_OPTIONS,
+                showNotation: settings.coordinates,
+                // Our own square renderer, so badges (check/mate, move classification) can sit on squares.
+                squareRenderer: ({ square, children }) => (
+                  <div style={{ position: 'relative', width: '100%', height: '100%', ...squareStyles[square] }}>
+                    {children}
+                    {kingStatus?.square === square && <CheckBadge mate={kingStatus.mate} />}
+                    {boardBadge?.square === square && kingStatus?.square !== square && (
+                      <span className="pointer-events-none absolute top-[2%] right-[2%] z-20 flex size-[34%] max-h-7 max-w-7 items-center justify-center [&>span]:size-full [&>span]:text-[clamp(8px,1.6vw,13px)] [&>span]:shadow [&>span]:ring-2 [&>span]:ring-zinc-900">
+                        <ClassificationBadge value={boardBadge.classification} />
+                      </span>
+                    )}
                   </div>
-                )}
-              </div>
-            </div>
-            <PlayerRow
-              name={bottom.username}
-              rating={bottom.rating}
-              gameRating={review?.gameRating[game.userColor]}
-              toMove={sideToMove === game.userColor[0]}
-              color={game.userColor}
-              material={material}
+                ),
+                squareStyles,
+                darkSquareStyle: { backgroundColor: theme.darkSquare },
+                lightSquareStyle: { backgroundColor: theme.lightSquare },
+                ...(theme !== DEFAULT_THEME && {
+                  // Coordinates in the opposite square color, so they stay readable.
+                  darkSquareNotationStyle: { color: theme.lightSquare },
+                  lightSquareNotationStyle: { color: theme.darkSquare },
+                }),
+                ...(theme.pieces && { pieces: theme.pieces }),
+                animationDurationInMs: 200,
+              }}
             />
-            <div className="pl-8 lg:hidden">
-              <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} />
-            </div>
-            <NavButtons ply={shownPly} last={lastPly} exploring={!!explore} nav={nav} soundOn={soundOn} onToggleSound={toggleSound} />
+            {notice && (
+              <div
+                role="status"
+                className="pointer-events-none absolute inset-x-3 top-3 z-10 rounded-lg bg-zinc-900/95 px-3 py-2 text-center text-sm text-white shadow-lg"
+              >
+                {notice}
+              </div>
+            )}
           </div>
-          {review && (
-            <div className="max-lg:order-4">
-              <EvalGraph review={review} ply={shownPly} onSelect={goToPly} />
-            </div>
-          )}
         </div>
 
-        {/* ── Side panel ── */}
-        <aside className="max-lg:contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
-          <div className="max-lg:order-3">
-            <AnalysisStatus analysis={analysis} depth={depth} onDepthChange={setDepth} onReanalyze={reanalyze} />
+        {/* ── Side panel (below the board on phones) ── */}
+        <aside className="flex min-w-0 flex-col gap-3">
+          <div className="lg:hidden">
+            <MoveStrip moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} colorFor={colorFor} />
           </div>
+          <NavButtons
+            ply={shownPly}
+            last={lastPly}
+            exploring={!!explore}
+            nav={nav}
+            playing={playing}
+            onToggleAutoplay={toggleAutoplay}
+            soundOn={soundOn}
+            onToggleSound={toggleSound}
+          />
+
+          <Card className="flex flex-col gap-1 p-3">
+            {[top, bottom].map((player, i) => {
+              const color = i === 0 ? topColor : game.userColor
+              return (
+                <PlayerRow
+                  key={color}
+                  name={player.username}
+                  rating={player.rating}
+                  gameRating={review?.gameRating[color]}
+                  toMove={sideToMove === color[0]}
+                  color={color}
+                  material={material}
+                />
+              )
+            })}
+          </Card>
 
           {explore ? (
-            <Card className="max-lg:order-2 border-accent/50 p-4">
+            <Card className="border-accent/50 p-4">
               <ExplorePanel
                 branchLabel={branchLabel(explore.branchPly)}
                 line={explore.moves}
@@ -414,8 +496,12 @@ export function ReviewScreen({ game, onBack }: Props) {
             </Card>
           ) : (
             review && (
-              <Card className="max-lg:order-2 p-4">
-                <MoveDetails move={ply > 0 ? review.moves[ply - 1] : null} evalAfter={currentEval} />
+              <Card className="p-4">
+                <MoveDetails
+                  move={ply > 0 ? review.moves[ply - 1] : null}
+                  evalAfter={currentEval}
+                  timeSpent={moveSquare ? spentFor(moveSquare) : undefined}
+                />
                 <p className="mt-2 text-xs text-muted">
                   {turnName} to move. Drag or tap a {turnName.toLowerCase()} piece to try your own move.
                 </p>
@@ -423,24 +509,41 @@ export function ReviewScreen({ game, onBack }: Props) {
             )
           )}
 
+          {review && <EvalGraph review={review} ply={shownPly} onSelect={goToPly} showMarkFor={isShownFor} />}
+
+          {settings.engine !== 'off' && (
+            <Card className="p-3">
+              <EngineLines fen={boardFen} lines={engineLines} depth={liveNow?.depth} count={settings.lines} />
+            </Card>
+          )}
+
           {review && (
-            <Card className="max-lg:order-2 p-3">
+            <Card className="p-3">
               <KeyMoments moments={moments} ply={shownPly} userColor={game.userColor} onSelect={goToPly} />
             </Card>
           )}
 
           {/* Full move list on desktop; phones use the MoveStrip under the board. */}
           <Card className="max-h-[420px] overflow-y-auto p-2 max-lg:hidden">
-            <MoveList moves={parsed.moves} ply={shownPly} onSelect={goToPly} renderBadge={badge} />
+            <MoveList
+              moves={parsed.moves}
+              ply={shownPly}
+              onSelect={goToPly}
+              renderBadge={badge}
+              colorFor={colorFor}
+              noteFor={spentFor}
+            />
           </Card>
 
+          <AnalysisStatus analysis={analysis} depth={depth} onReanalyze={reanalyze} onOpenSettings={() => setSettingsOpen(true)} />
+
           {review && (
-            <Card className="max-lg:order-5 p-4">
+            <Card className="p-4">
               <ReviewSummary review={review} game={game} />
             </Card>
           )}
 
-          <Card className="max-lg:order-6 p-4">
+          <Card className="p-4">
             <p className="text-sm text-muted">
               {game.timeControl} <span className="capitalize">{game.timeClass}</span> ·{' '}
               {game.opening ?? 'Unknown opening'}
@@ -451,8 +554,81 @@ export function ReviewScreen({ game, onBack }: Props) {
           </Card>
         </aside>
       </div>
+
+      {settingsOpen && (
+        <SettingsPanel
+          onClose={() => setSettingsOpen(false)}
+          soundOn={soundOn}
+          onToggleSound={toggleSound}
+          onFlipBoard={() => setFlipped((f) => !f)}
+        />
+      )}
     </div>
   )
+}
+
+/** Build a board arrow from a UCI move ("e2e4"). */
+function arrowFor(uci: string, color: string) {
+  return { startSquare: uci.slice(0, 2), endSquare: uci.slice(2, 4), color }
+}
+
+/**
+ * The same position with the other side to move (a "null move"), used to ask
+ * the engine what the opponent threatens. Null if the side to move is in check
+ * (passing would leave the king capturable, which isn't a legal position).
+ */
+function nullMoveFen(fen: string): string | null {
+  const parts = fen.split(' ')
+  if (new Chess(fen).inCheck()) return null
+  parts[1] = parts[1] === 'w' ? 'b' : 'w'
+  parts[3] = '-' // no en passant after a pass
+  const candidate = parts.join(' ')
+  try {
+    new Chess(candidate) // throws if the flipped position is illegal
+    return candidate
+  } catch {
+    return null
+  }
+}
+
+/** The live engine's top lines for the position on the board. */
+function EngineLines({
+  fen,
+  lines,
+  depth,
+  count,
+}: {
+  fen: string
+  lines: { score: PositionEval['score']; pv: string[] }[]
+  depth?: number
+  count: number
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold">Engine lines</h2>
+        <span className="text-xs text-muted">{depth ? `depth ${depth}` : 'thinking…'}</span>
+      </div>
+      {lines.length === 0
+        ? Array.from({ length: count }, (_, i) => <div key={i} className="h-5 animate-pulse rounded bg-surface-2" />)
+        : lines.map((l, i) => (
+            <div key={i} className="flex items-baseline gap-2 font-mono text-xs">
+              <span
+                className={`w-12 shrink-0 rounded px-1 py-0.5 text-center font-semibold ${
+                  isWhiteBetter(l.score) ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-800 text-white'
+                }`}
+              >
+                {formatScore(l.score)}
+              </span>
+              <span className="truncate text-zinc-300">{uciLineToSan(fen, l.pv.slice(0, 10)).join(' ')}</span>
+            </div>
+          ))}
+    </div>
+  )
+}
+
+function isWhiteBetter(score: PositionEval['score']): boolean {
+  return score.type === 'cp' ? score.value >= 0 : score.winner === 'white'
 }
 
 function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
@@ -477,7 +653,7 @@ function PlayerRow({
   material: Record<Color, MaterialSide>
 }) {
   return (
-    <div className="flex items-center gap-2 pl-8 text-sm">
+    <div className="flex items-center gap-2 text-sm">
       <div className="flex min-w-0 flex-col">
         <div className="flex items-center gap-2">
           <span className="truncate font-semibold">{name}</span>
@@ -510,6 +686,8 @@ function NavButtons({
   last,
   exploring,
   nav,
+  playing,
+  onToggleAutoplay,
   soundOn,
   onToggleSound,
 }: {
@@ -517,16 +695,27 @@ function NavButtons({
   last: number
   exploring: boolean
   nav: NavActions
+  playing: boolean
+  onToggleAutoplay: () => void
   soundOn: boolean
   onToggleSound: () => void
 }) {
   const btn = 'flex-1 rounded-lg bg-surface-2 py-2.5 text-lg hover:bg-border active:bg-border disabled:opacity-40'
   return (
-    <div className="flex gap-2 pl-8">
+    <div className="flex gap-2">
       <button className={btn} onClick={nav.start} disabled={ply === 0 && !exploring} aria-label="Start">⏮</button>
       <button className={btn} onClick={nav.prev} disabled={ply === 0 && !exploring} aria-label="Previous move">◀</button>
       <button className={btn} onClick={nav.next} disabled={ply === last} aria-label="Next move">▶</button>
       <button className={btn} onClick={nav.end} disabled={ply === last && !exploring} aria-label="End">⏭</button>
+      <button
+        className={`w-11 shrink-0 rounded-lg text-base ${playing ? 'bg-accent text-black' : 'bg-surface-2 hover:bg-border'}`}
+        onClick={onToggleAutoplay}
+        aria-label={playing ? 'Stop autoplay' : 'Autoplay the game'}
+        aria-pressed={playing}
+        title={playing ? 'Stop autoplay (Space)' : 'Autoplay (Space)'}
+      >
+        {playing ? '⏸' : '⏯'}
+      </button>
       <button
         className="w-11 shrink-0 rounded-lg bg-surface-2 text-base hover:bg-border"
         onClick={onToggleSound}
@@ -543,38 +732,27 @@ function NavButtons({
 function AnalysisStatus({
   analysis,
   depth,
-  onDepthChange,
   onReanalyze,
+  onOpenSettings,
 }: {
   analysis: AnalysisState
   depth: number
-  onDepthChange: (d: number) => void
   onReanalyze: () => void
+  onOpenSettings: () => void
 }) {
   return (
     <Card className="flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold">Game Review</span>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 text-xs text-muted">
           {analysis.status === 'done' && (
-            <button onClick={onReanalyze} className="text-xs text-muted underline hover:text-white">
+            <button onClick={onReanalyze} className="underline hover:text-white">
               Re-analyze
             </button>
           )}
-          <label className="flex items-center gap-2 text-sm text-muted">
-            Depth
-            <select
-              value={depth}
-              onChange={(e) => onDepthChange(Number(e.target.value))}
-              className="rounded-md border border-border bg-surface-2 px-2 py-1 text-white"
-            >
-              {DEPTH_OPTIONS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </label>
+          <button onClick={onOpenSettings} className="underline hover:text-white" title="Change in Settings → Engine">
+            Depth {depth}
+          </button>
         </div>
       </div>
 

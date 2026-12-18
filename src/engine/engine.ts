@@ -16,10 +16,38 @@
 // Only one search can run at a time, so `evaluate` calls are queued.
 
 import type { Color } from '../types'
-import type { EngineTransport, PositionEval, Score } from './types'
+import type { EngineLine, EngineTransport, PositionEval, Score } from './types'
 
 /** Path where scripts/copy-engine.mjs puts the engine (served from /public). */
 const ENGINE_URL = '/engine/stockfish-19-lite-single.js'
+
+export type EngineVariant = 'lite' | 'full'
+
+/**
+ * Which Stockfish build to load:
+ *   lite, 1 thread  → stockfish-19-lite-single (~1.8 MB, the default)
+ *   lite, threads   → stockfish-19-lite (multi-threaded; needs a cross-origin-isolated page)
+ *   full            → stockfish-19-single (~95 MB download, stronger network)
+ */
+export function engineUrl(variant: EngineVariant, threads: number): string {
+  if (variant === 'full') return '/engine/stockfish-19-single.js'
+  return threads > 1 ? '/engine/stockfish-19-lite.js' : ENGINE_URL
+}
+
+/** Make an engine with the given build and thread count. */
+export function createEngine({ variant = 'lite', threads = 1 }: { variant?: EngineVariant; threads?: number } = {}): Engine {
+  const useThreads = variant === 'lite' && threads > 1 ? threads : 1
+  const engine = new Engine(createWorkerTransport(engineUrl(variant, useThreads)))
+  if (useThreads > 1) engine.setOption('Threads', useThreads)
+  return engine
+}
+
+export interface EvaluateOptions {
+  /** Stop after this many milliseconds even if `depth` isn't reached. */
+  movetime?: number
+  /** Number of best lines to return (UCI MultiPV). Default 1. */
+  multipv?: number
+}
 
 /** Browser transport: the Stockfish build is itself a Web Worker script. */
 export function createWorkerTransport(url = ENGINE_URL): EngineTransport {
@@ -82,21 +110,45 @@ export class Engine {
     })
   }
 
-  /** Evaluate one position to a fixed depth. Score is returned from White's POV. */
-  evaluate(fen: string, depth: number): Promise<PositionEval> {
+  /** Set a UCI option (e.g. Threads). Runs in order with evaluations. */
+  setOption(name: string, value: string | number): Promise<void> {
+    return this.enqueue(async () => {
+      this.transport.send(`setoption name ${name} value ${value}`)
+      await this.sendAndWait('isready', (l) => l === 'readyok')
+    })
+  }
+
+  /** Current MultiPV setting, so we only send setoption when it changes. */
+  private multipv = 1
+
+  /**
+   * Evaluate one position to a fixed depth (or until `movetime` runs out).
+   * Score is returned from White's POV. With `multipv` > 1, `lines` holds the
+   * top lines, best first.
+   */
+  evaluate(fen: string, depth: number, opts: EvaluateOptions = {}): Promise<PositionEval> {
     return this.enqueue(async () => {
       const sideToMove: Color = fen.split(' ')[1] === 'w' ? 'white' : 'black'
+      const multipv = Math.max(1, opts.multipv ?? 1)
+      if (multipv !== this.multipv) {
+        this.transport.send(`setoption name MultiPV value ${multipv}`)
+        this.multipv = multipv
+      }
       let latest: { score: Score; pv: string[]; depth: number } | null = null
+      const lines = new Map<number, EngineLine>()
       let bestMove: string | null = null
 
       this.transport.send(`position fen ${fen}`)
+      const go = opts.movetime ? `go depth ${depth} movetime ${opts.movetime}` : `go depth ${depth}`
       await this.sendAndWait(
-        `go depth ${depth}`,
+        go,
         (line) => line.startsWith('bestmove'),
         (line) => {
           if (line.startsWith('info')) {
-            const parsed = parseInfoLine(line, sideToMove)
-            if (parsed) latest = parsed
+            const parsed = parseInfoLine(line, sideToMove, true)
+            if (!parsed) return
+            if (parsed.multipv === 1) latest = parsed
+            lines.set(parsed.multipv, { score: parsed.score, pv: parsed.pv })
           } else if (line.startsWith('bestmove')) {
             const move = line.split(' ')[1]
             bestMove = move && move !== '(none)' ? move : null
@@ -111,6 +163,9 @@ export class Engine {
         bestMove,
         pv: final?.pv ?? [],
         depth: final?.depth ?? 0,
+        ...(multipv > 1 && {
+          lines: [...lines.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l).slice(0, multipv),
+        }),
       }
     })
   }
@@ -148,7 +203,11 @@ export class EngineDisposedError extends Error {
  * Returns null for lines without a usable score (e.g. "info string ..." or
  * bound-only updates, which are provisional).
  */
-export function parseInfoLine(line: string, sideToMove: Color): { score: Score; pv: string[]; depth: number } | null {
+export function parseInfoLine(
+  line: string,
+  sideToMove: Color,
+  allLines = false,
+): { score: Score; pv: string[]; depth: number; multipv: number } | null {
   const tokens = line.split(' ')
   const at = (key: string) => tokens.indexOf(key)
 
@@ -157,7 +216,8 @@ export function parseInfoLine(line: string, sideToMove: Color): { score: Score; 
   if (tokens[scoreIdx + 3] === 'lowerbound' || tokens[scoreIdx + 3] === 'upperbound') return null
 
   const multipvIdx = at('multipv')
-  if (multipvIdx !== -1 && tokens[multipvIdx + 1] !== '1') return null // only the top line
+  const multipv = multipvIdx === -1 ? 1 : Number(tokens[multipvIdx + 1]) || 1
+  if (!allLines && multipv !== 1) return null // only the top line unless asked
 
   const kind = tokens[scoreIdx + 1]
   const raw = Number(tokens[scoreIdx + 2])
@@ -179,5 +239,5 @@ export function parseInfoLine(line: string, sideToMove: Color): { score: Score; 
 
   const pvIdx = at('pv')
   const pv = pvIdx === -1 ? [] : tokens.slice(pvIdx + 1)
-  return { score, pv, depth: Number(tokens[at('depth') + 1]) || 0 }
+  return { score, pv, depth: Number(tokens[at('depth') + 1]) || 0, multipv }
 }
