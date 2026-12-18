@@ -11,7 +11,7 @@ A free, self-hosted take on chess.com's Game Review. Enter a chess.com username,
 - **Key moments**: the few moves that decided the game (blunders, brilliancies, missed wins), one tap to jump to each
 - **Missed wins**: flags moves where you were clearly winning (about +3, or a forced mate) and let it slip, e.g. "Missed mate in 3!"
 - **Stats** tab: record, average accuracy and game rating, blunders per game, accuracy over time, results by time control and opening, plus one button to analyze all your games
-- **Move sounds** (move, capture, castle, check, mate), synthesized with Web Audio so no sound files are shipped; 🔊 button to turn them off
+- **Move sounds** (move, capture, castle, check, mate) using lichess's standard sound set (AGPL-3.0+, credited in `public/sound/CREDITS.md`); 🔊 button to turn them off
 - **Explore mode**: at any point, drag or tap a piece to try your own moves; Stockfish grades them live and keeps showing the best move
 - Analyses cached in IndexedDB, so each game is only analyzed once
 - Works on phones and installs as an app that works offline
@@ -95,7 +95,7 @@ chess.com API ──► GameSummary ──► parseGame (chess.js) ──► pos
 | `src/analysis/` | Win-probability math, classification, sacrifice detection, accuracy. **`config.ts` holds every tunable number.** |
 | `src/storage/` | IndexedDB cache |
 | `src/stats/` | Pure functions that aggregate many reviews into the Stats page numbers |
-| `src/sound/` | Move sounds generated with the Web Audio API (filtered noise taps plus tones) |
+| `src/sound/` | Plays the move sounds (samples in `public/sound/`) with the Web Audio API |
 | `src/hooks/`, `src/components/` | React UI. On phones the review screen flattens into one column (see the layout comment in `ReviewScreen.tsx`) and uses `MoveStrip` instead of `MoveList` |
 
 ### The engine

@@ -30,8 +30,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Precache the app shell and the engine (the .wasm is ~1.8 MB).
-        globPatterns: ['**/*.{js,css,html,svg,png,wasm}'],
+        // Precache the app shell, the engine (the .wasm is ~1.8 MB) and the move sounds.
+        globPatterns: ['**/*.{js,css,html,svg,png,wasm,mp3}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [
           {
