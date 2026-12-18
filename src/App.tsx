@@ -18,7 +18,7 @@ const LAST_USER_KEY = 'chess-review:last-username'
 const QUICK_USERS: QuickUser[] = [
   { name: 'jimmy-426' },
   { name: 'sexychesser4' },
-  { name: 'kai-426', note: '🗑️ hangs his queen for fun' },
+  { name: 'kai-426' },
 ]
 
 function readLastUser(): string {
