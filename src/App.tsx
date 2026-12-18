@@ -12,6 +12,9 @@ const StatsScreen = lazy(() => import('./components/StatsScreen').then((m) => ({
 
 const LAST_USER_KEY = 'chess-review:last-username'
 
+// One-tap shortcuts shown under the search box, so common accounts don't need typing.
+const QUICK_USERS = ['jimmy-426', 'sexychesser4']
+
 function readLastUser(): string {
   try {
     return localStorage.getItem(LAST_USER_KEY) ?? ''
@@ -38,16 +41,22 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    if (!username.trim()) return
+  function loadUser(name: string) {
+    const trimmed = name.trim()
+    if (!trimmed) return
     try {
-      localStorage.setItem(LAST_USER_KEY, username.trim())
+      localStorage.setItem(LAST_USER_KEY, trimmed)
     } catch {
       /* storage unavailable; not important */
     }
+    setUsername(trimmed)
     setSelected(null)
-    load(username)
+    load(trimmed)
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    loadUser(username)
   }
 
   return (
@@ -80,6 +89,27 @@ export default function App() {
           </button>
         </form>
       </header>
+
+      {!selected && (
+        <div className="-mt-1 flex flex-wrap items-center gap-2 sm:-mt-2 sm:justify-end">
+          <span className="text-xs text-muted">Quick search:</span>
+          {QUICK_USERS.map((name) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => loadUser(name)}
+              disabled={state.status === 'loading'}
+              className={`rounded-full border px-3 py-1 text-xs disabled:opacity-60 ${
+                'username' in state && state.username.toLowerCase() === name
+                  ? 'border-accent text-accent'
+                  : 'border-border text-muted hover:border-accent hover:text-white'
+              }`}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
 
       <main className="flex-1">
         {selected ? (
