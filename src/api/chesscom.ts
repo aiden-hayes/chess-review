@@ -198,7 +198,16 @@ export async function fetchRecentGames(
   let skippedVariants = 0
 
   for (const archiveUrl of [...archives].reverse()) {
-    const { games: raw } = await fetchJson<{ games: RawGame[] }>(archiveUrl, signal)
+    let raw: RawGame[]
+    try {
+      raw = (await fetchJson<{ games: RawGame[] }>(archiveUrl, signal)).games
+    } catch (err) {
+      // chess.com sometimes lists a month in /archives but answers 404 for it
+      // (e.g. the current month for some accounts). Skip that month instead of
+      // failing the whole search.
+      if ((err as { status?: number }).status === 404) continue
+      throw err
+    }
     // Within a month, games are oldest-first too; reverse for newest-first.
     for (const g of [...raw].reverse()) {
       const game = normalizeGame(g, username)

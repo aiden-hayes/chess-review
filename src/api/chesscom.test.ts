@@ -72,6 +72,21 @@ describe('fetchRecentGames', () => {
   })
 })
 
+describe('fetchRecentGames archive errors', () => {
+  it('skips a listed month that 404s instead of failing the search', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json({ archives: ['https://api.chess.com/a/2026/11', 'https://api.chess.com/a/2026/12'] }),
+      )
+      .mockResolvedValueOnce(json({ message: 'not found' }, 404)) // 2026/12
+      .mockResolvedValueOnce(json({ games: [rawGame(), rawGame()] })) // 2026/11
+    vi.stubGlobal('fetch', fetchMock)
+    const { games } = await fetchRecentGames('me_user')
+    expect(games).toHaveLength(2)
+  })
+})
+
 describe('formatting helpers', () => {
   it('formats time controls', () => {
     expect(formatTimeControl('180+2')).toBe('3|2')
