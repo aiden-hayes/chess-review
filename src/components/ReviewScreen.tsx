@@ -24,9 +24,9 @@ import { KeyMoments } from './KeyMoments'
 import { MoveDetails } from './MoveDetails'
 import { MoveList } from './MoveList'
 import { MoveStrip } from './MoveStrip'
+import { DEFAULT_THEME, themeForUser } from './boardTheme'
 import { ReviewSummary } from './ReviewSummary'
 
-const LAST_MOVE_COLOR = 'rgba(255, 214, 79, 0.45)'
 // Deep green reads clearly on both the light and the green board squares.
 const BEST_ARROW_COLOR = '#15781b'
 
@@ -212,6 +212,8 @@ export function ReviewScreen({ game, onBack }: Props) {
   }
 
   // ───────────── What to draw on the board ─────────────
+  // Board colors and pieces depend on whose games are being reviewed.
+  const theme = themeForUser(game[game.userColor].username)
   const squareStyles: Record<string, React.CSSProperties> = {}
   let arrows: { startSquare: string; endSquare: string; color: string }[] = []
   let currentEval: PositionEval | null
@@ -223,9 +225,9 @@ export function ReviewScreen({ game, onBack }: Props) {
     const before = explore.moves.length === 1 ? evalOf(prevFen, explore.branchPly) : liveEval(prevFen)
     if (before && currentEval) exploreAnalysis = analyzeMove(exploreLast, before, currentEval)
 
-    squareStyles[exploreLast.from] = { backgroundColor: LAST_MOVE_COLOR }
+    squareStyles[exploreLast.from] = { backgroundColor: theme.lastMove }
     squareStyles[exploreLast.to] = {
-      backgroundColor: LAST_MOVE_COLOR,
+      backgroundColor: theme.lastMove,
       ...(exploreAnalysis && {
         boxShadow: `inset 0 0 0 4px ${CLASSIFICATION_INFO[exploreAnalysis.classification].color}`,
       }),
@@ -238,10 +240,10 @@ export function ReviewScreen({ game, onBack }: Props) {
     const moveReview = review && ply > 0 ? review.moves[ply - 1] : null
     currentEval = review?.evals[ply] ?? null
     if (lastMove) {
-      squareStyles[lastMove.from] = { backgroundColor: LAST_MOVE_COLOR }
+      squareStyles[lastMove.from] = { backgroundColor: theme.lastMove }
       // Tint the destination square with the move's classification color.
       squareStyles[lastMove.to] = {
-        backgroundColor: LAST_MOVE_COLOR,
+        backgroundColor: theme.lastMove,
         ...(moveReview && {
           boxShadow: `inset 0 0 0 4px ${CLASSIFICATION_INFO[moveReview.classification].color}`,
         }),
@@ -352,8 +354,14 @@ export function ReviewScreen({ game, onBack }: Props) {
                       </div>
                     ),
                     squareStyles,
-                    darkSquareStyle: { backgroundColor: '#739552' },
-                    lightSquareStyle: { backgroundColor: '#ebecd0' },
+                    darkSquareStyle: { backgroundColor: theme.darkSquare },
+                    lightSquareStyle: { backgroundColor: theme.lightSquare },
+                    ...(theme !== DEFAULT_THEME && {
+                      // Coordinates in the opposite square color, so they stay readable.
+                      darkSquareNotationStyle: { color: theme.lightSquare },
+                      lightSquareNotationStyle: { color: theme.darkSquare },
+                    }),
+                    ...(theme.pieces && { pieces: theme.pieces }),
                     animationDurationInMs: 200,
                   }}
                 />

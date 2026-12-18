@@ -188,6 +188,10 @@ export default function App() {
         <a className="underline" href="/sound/CREDITS.md" target="_blank" rel="noreferrer">
           AGPL-3.0
         </a>
+        ). Pieces by Colin M.L. Burnett (
+        <a className="underline" href="/piece/cburnett-gray/CREDITS.md" target="_blank" rel="noreferrer">
+          GPL-2.0+
+        </a>
         ). Not affiliated with chess.com.
       </footer>
     </div>
