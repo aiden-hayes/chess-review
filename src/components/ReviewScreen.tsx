@@ -305,6 +305,8 @@ export function ReviewScreen({ game, onBack }: Props) {
     p === 0 ? 'the start' : `${Math.ceil(p / 2)}${p % 2 === 1 ? '.' : '...'} ${parsed.moves[p - 1].san}`
 
   // Layout: on desktop (lg+) a two-column grid, board left and panel right.
+  // The board column shrinks with the window height (384px ≈ header, player
+  // rows, buttons and eval graph) so the board and the graph fit on screen together.
   // On phones both columns use `display: contents`, so their children become
   // one flat flex column, and `order-*` stacks them in a phone-friendly order:
   // board → this move's feedback → analysis status → graph → summary → info.
@@ -314,7 +316,7 @@ export function ReviewScreen({ game, onBack }: Props) {
         ← Back to games
       </button>
 
-      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,600px)_1fr] lg:gap-6">
+      <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,clamp(360px,calc(100dvh_-_384px),600px))_1fr] lg:gap-6">
         {/* ── Board column ── */}
         <div className="max-lg:contents lg:flex lg:flex-col lg:gap-2">
           <div className="max-lg:order-1 flex flex-col gap-2">

@@ -14,9 +14,17 @@ interface Props {
 export function MoveList({ moves, ply, onSelect, renderBadge }: Props) {
   const activeRef = useRef<HTMLButtonElement>(null)
 
-  // Keep the current move visible as you arrow through a long game.
+  // Keep the current move visible as you arrow through a long game. Scroll
+  // only the list's own scroll box: scrollIntoView would also scroll the page,
+  // which made the screen jump up and down while scrubbing the eval graph.
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: 'nearest' })
+    const el = activeRef.current
+    const box = el && scrollParent(el)
+    if (!el || !box) return
+    const boxRect = box.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    if (elRect.top < boxRect.top) box.scrollTop += elRect.top - boxRect.top
+    else if (elRect.bottom > boxRect.bottom) box.scrollTop += elRect.bottom - boxRect.bottom
   }, [ply])
 
   // Group plies into rows of [white, black]. If the game starts with Black to
@@ -58,4 +66,13 @@ export function MoveList({ moves, ply, onSelect, renderBadge }: Props) {
       ))}
     </div>
   )
+}
+
+/** The nearest ancestor that scrolls vertically (the card the list sits in). */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const { overflowY } = getComputedStyle(p)
+    if (overflowY === 'auto' || overflowY === 'scroll') return p
+  }
+  return null
 }
